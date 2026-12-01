@@ -1,0 +1,86 @@
+// End-to-end smoke test: speaks MCP to the server over stdio and runs the hooks.
+// Usage: node --no-warnings test/smoke.mjs
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const proj = mkdtempSync(join(tmpdir(), 'ctxproj-'));
+mkdirSync(join(proj, '.git'));
+mkdirSync(join(proj, 'src'));
+writeFileSync(join(proj, 'src', 'auth.ts'), 'export function login() {}\n');
+const env = { ...process.env, CTX_HOLDER_DB: join(proj, 'test.db'), CLAUDE_PROJECT_DIR: proj };
+
+const srv = spawn(process.execPath, ['--no-warnings', join(root, 'src/server.mjs')], { cwd: proj, env });
+let buf = ''; const waiters = new Map();
+srv.stdout.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+    waiters.get(m.id)?.(m); waiters.delete(m.id);
+  }
+});
+let nextId = 1;
+const rpc = (method, params) => new Promise((res) => {
+  const id = nextId++; waiters.set(id, res);
+  srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+});
+const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result.content[0].text;
+
+const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
+assert.equal(init.result.serverInfo.name, 'ctx-holder');
+srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+
+const tools = (await rpc('tools/list')).result.tools.map((t) => t.name);
+assert.deepEqual(tools.sort(), ['forget', 'get_file_summary', 'memory_stats', 'recall', 'recent', 'remember', 'set_file_summary']);
+
+console.log(await call('remember', { content: 'Auth uses JWT in httpOnly cookies, refresh tokens rotate every 15 minutes', kind: 'decision', importance: 8, files: ['src/auth.ts'] }));
+console.log(await call('remember', { content: 'Never run migrations against prod from a laptop; CI pipeline only', kind: 'gotcha', importance: 9 }));
+console.log(await call('remember', { content: 'Prefer table-driven tests in Go packages', kind: 'preference', importance: 4 }));
+const dup = await call('remember', { content: 'prefer table-driven  tests in Go packages', kind: 'preference', importance: 6 });
+assert.match(dup, /Updated/);
+
+const rec = await call('recall', { query: 'how does authentication and token refresh work?' });
+console.log('recall ->\n' + rec);
+assert.match(rec, /JWT/);
+assert.doesNotMatch(rec, /table-driven/);
+
+assert.match(await call('get_file_summary', { path: 'src/auth.ts' }), /No summary/);
+await call('set_file_summary', { path: 'src/auth.ts', summary: 'login() entry point; issues JWT cookie.' });
+assert.doesNotMatch(await call('get_file_summary', { path: 'src/auth.ts' }), /STALE/);
+writeFileSync(join(proj, 'src', 'auth.ts'), 'export function login() { /* changed */ }\n');
+assert.match(await call('get_file_summary', { path: 'src/auth.ts' }), /STALE/);
+assert.match(await call('get_file_summary', { path: 'src' }), /auth\.ts \(STALE\)/);
+
+const bad = await rpc('tools/call', { name: 'remember', arguments: { content: 'x', kind: 'nonsense' } });
+assert.equal(bad.result.isError, true);
+const unknown = await rpc('nope/method', {});
+assert.equal(unknown.error.code, -32601);
+console.log(await call('memory_stats', {}));
+srv.stdin.end();
+
+const hook = (file, payload, extraEnv = {}) => spawnSync(process.execPath, ['--no-warnings', join(root, 'hooks', file)],
+  { input: JSON.stringify(payload), encoding: 'utf8', env: { ...env, ...extraEnv } });
+
+const ss = hook('session-start.mjs', { cwd: proj, hook_event_name: 'SessionStart' });
+console.log('--- SessionStart output ---\n' + ss.stdout);
+assert.match(ss.stdout, /migrations/);
+
+const up = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'fix the refresh token bug in auth' });
+console.log('--- UserPromptSubmit output ---\n' + up.stdout);
+assert.match(up.stdout, /JWT/);
+
+const none = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'write a haiku about weather' });
+assert.equal(none.stdout, '', 'irrelevant prompt should inject nothing');
+
+const child = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'refresh token auth' }, { CTX_HOLDER_CHILD: '1' });
+assert.equal(child.stdout, '');
+
+const hv = hook('harvest.mjs', { cwd: proj, transcript_path: '/nonexistent' });
+assert.equal(hv.status, 0);
+
+console.log('\nALL SMOKE TESTS PASSED');

@@ -1,0 +1,8 @@
+## Project memory (ctx-holder)
+- Before exploring the codebase or asking me about past work, call `recall` with what you need.
+- Before reading a large file, call `get_file_summary`. Read the file only if the summary is missing,
+  STALE, or not detailed enough. After reading an important file, call `set_file_summary` (2-6 lines).
+- When we make a decision, find a gotcha, or I state a preference for this project, call `remember`
+  with one self-contained fact. Use importance 8-10 only for things that should always be in context.
+- If a recalled memory is wrong or outdated, `forget` it and `remember` the correction.
+- For broad searches across many files, use a subagent and keep only its conclusion.

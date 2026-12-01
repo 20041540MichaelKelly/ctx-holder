@@ -1,0 +1,14 @@
+{
+  "name": "ctx-holder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Token-efficient long-term project memory for Claude Code (MCP server + hooks). Zero dependencies.",
+  "type": "module",
+  "engines": { "node": ">=22.5" },
+  "bin": { "ctx-holder": "src/server.mjs", "ctx": "src/cli.mjs" },
+  "scripts": {
+    "start": "node --no-warnings src/server.mjs",
+    "test": "node --no-warnings test/smoke.mjs",
+    "install-claude": "node --no-warnings scripts/install.mjs"
+  }
+}

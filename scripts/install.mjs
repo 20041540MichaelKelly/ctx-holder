@@ -1,0 +1,60 @@
+#!/usr/bin/env -S node --no-warnings
+// Registers the MCP server with Claude Code (user scope) and merges the hooks into
+// ~/.claude/settings.json. Idempotent; backs up settings.json before changing it.
+//   node scripts/install.mjs            -> install
+//   node scripts/install.mjs --dry-run  -> show what would change
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dry = process.argv.includes('--dry-run');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const node = `"${process.execPath}" --no-warnings`;
+const cmd = (f) => `${node} "${join(root, 'hooks', f)}"`;
+
+const [maj, min] = process.versions.node.split('.').map(Number);
+if (maj < 22 || (maj === 22 && min < 5)) {
+  console.error(`Node ${process.versions.node} found; ctx-holder needs Node >= 22.5 (built-in node:sqlite).`);
+  process.exit(1);
+}
+
+// 1) MCP server
+const add = ['mcp', 'add', '--scope', 'user', 'ctx-holder', '--', process.execPath, '--no-warnings', join(root, 'src', 'server.mjs')];
+console.log(`claude ${add.join(' ')}`);
+if (!dry) {
+  const r = spawnSync('claude', add, { encoding: 'utf8' });
+  if (r.error) console.error('Could not run `claude` (is it on PATH?). Run the command above yourself.');
+  else console.log((r.stdout + r.stderr).trim() || 'MCP server registered.');
+}
+
+// 2) Hooks
+const settingsPath = join(homedir(), '.claude', 'settings.json');
+const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, 'utf8')) : {};
+settings.hooks ??= {};
+const wanted = {
+  SessionStart: cmd('session-start.mjs'),
+  UserPromptSubmit: cmd('user-prompt-submit.mjs'),
+  PreCompact: cmd('harvest.mjs'),
+  SessionEnd: cmd('harvest.mjs'),
+};
+let changed = false;
+for (const [event, command] of Object.entries(wanted)) {
+  settings.hooks[event] ??= [];
+  const present = settings.hooks[event].some((g) => (g.hooks || []).some((h) => h.command === command));
+  if (!present) {
+    settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout: 10 }] });
+    changed = true;
+    console.log(`+ hook ${event}`);
+  }
+}
+if (!changed) console.log('Hooks already installed.');
+else if (dry) console.log(JSON.stringify(settings.hooks, null, 2));
+else {
+  mkdirSync(dirname(settingsPath), { recursive: true });
+  if (existsSync(settingsPath)) copyFileSync(settingsPath, settingsPath + '.bak-ctx-holder');
+  writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  console.log(`Updated ${settingsPath} (backup: settings.json.bak-ctx-holder)`);
+}
+console.log('\nNext: paste CLAUDE.md.snippet into your project CLAUDE.md, start `claude`, and ask it to call memory_stats.');
