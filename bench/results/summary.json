@@ -668,14 +668,15 @@
     }
   },
   "ledger": {
-    "savedShare": 0.32547958964363005,
+    "savedShare": 0.15599145693818764,
+    "wholeBlockShare": 0.0639252829658696,
     "perRepo": {
-      "express": 0.38435954826685276,
-      "flask": 0.2487645315433865,
-      "cobra": 0.3818647700651701,
-      "hono": 0.1686930673347277,
-      "requests": 0.38392114010855743,
-      "gin": 0.38525983249461493
+      "express": 0.2366450218292299,
+      "flask": 0.08910012954757085,
+      "cobra": 0.22329348869251842,
+      "hono": 0.0855055105669921,
+      "requests": 0.13742100309264488,
+      "gin": 0.16399817192578428
     },
     "sessionSize": 5,
     "budget": 8000
@@ -692,16 +693,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9806562604900974,
+          "tokenShare": 0.9809919436052367,
           "identifierShare": 1
         },
         "5": {
-          "tokenShare": 0.951200067136623,
+          "tokenShare": 0.9526686807653575,
           "identifierShare": 0.9995279679018173
         },
         "8": {
-          "tokenShare": 0.8751678415575697,
-          "identifierShare": 0.9815907481708757
+          "tokenShare": 0.8799932863376972,
+          "identifierShare": 0.9820627802690582
         }
       }
     },
@@ -716,16 +717,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9894082332761578,
+          "tokenShare": 0.9903373356203545,
           "identifierShare": 0.9999102253344107
         },
         "5": {
-          "tokenShare": 0.9493281875357347,
+          "tokenShare": 0.9544739851343625,
           "identifierShare": 0.9982942813538019
         },
         "8": {
-          "tokenShare": 0.8853630646083476,
-          "identifierShare": 0.9845587575186282
+          "tokenShare": 0.8991852487135507,
+          "identifierShare": 0.9850974055121645
         }
       }
     },
@@ -740,16 +741,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9800700832238283,
+          "tokenShare": 0.9818951671776902,
           "identifierShare": 0.9998185117967332
         },
         "5": {
-          "tokenShare": 0.9329099138560374,
+          "tokenShare": 0.9389691925828588,
           "identifierShare": 0.9958257713248638
         },
         "8": {
-          "tokenShare": 0.8570837591862559,
-          "identifierShare": 0.9791288566243194
+          "tokenShare": 0.8710760694991969,
+          "identifierShare": 0.9796733212341198
         }
       }
     },
@@ -764,16 +765,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9705650198899128,
+          "tokenShare": 0.9728023083798999,
           "identifierShare": 0.9995064830185293
         },
         "5": {
-          "tokenShare": 0.895924266739152,
-          "identifierShare": 0.9892323567679124
+          "tokenShare": 0.9031536358551617,
+          "identifierShare": 0.9892772219480461
         },
         "8": {
-          "tokenShare": 0.7751786433040778,
-          "identifierShare": 0.9486742339270492
+          "tokenShare": 0.7911167101404578,
+          "identifierShare": 0.9500201893310601
         }
       }
     },
@@ -788,16 +789,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9861784115556786,
+          "tokenShare": 0.9868475702616641,
           "identifierShare": 0.9995810640971932
         },
         "5": {
-          "tokenShare": 0.9442752318981033,
+          "tokenShare": 0.9519590197978679,
           "identifierShare": 0.9960899315738025
         },
         "8": {
-          "tokenShare": 0.8644146015044534,
-          "identifierShare": 0.9703951962016478
+          "tokenShare": 0.8829895242050856,
+          "identifierShare": 0.9710934227063259
         }
       }
     },
@@ -812,16 +813,16 @@
           "identifierShare": 1
         },
         "3": {
-          "tokenShare": 0.9857667004048583,
+          "tokenShare": 0.9913335020242915,
           "identifierShare": 0.9998307379823967
         },
         "5": {
-          "tokenShare": 0.9451859817813765,
-          "identifierShare": 0.9937373053486798
+          "tokenShare": 0.9649860829959515,
+          "identifierShare": 0.995937711577522
         },
         "8": {
-          "tokenShare": 0.8537133097165992,
-          "identifierShare": 0.964116452268111
+          "tokenShare": 0.8899607793522267,
+          "identifierShare": 0.969532836831415
         }
       }
     }

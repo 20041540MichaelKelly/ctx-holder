@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeBlob } from '../src/frugal/pipeline.mjs';
-import { unitize, renderFile, pruneLines } from '../src/frugal/pack.mjs';
+import { unitize, renderFile, pruneLines, KEEP_LINES } from '../src/frugal/pack.mjs';
 import { estimateTokens, rawIdentifiers } from '../src/frugal/tokenize.mjs';
 import { REPOS, BUDGETS, isSource, isTest } from './run.mjs';
 
@@ -39,9 +39,11 @@ for (const k of ['wholeBm25', 'wholeFused', 'skelFused']) need[k] = {
   perRepo: Object.fromEntries(REPOS.map((r) => [r, median(pack[r].map((x) => x.need[k]))])),
 };
 
-// 3. context ledger: sessions of 5 consecutive tasks; repeated skeletons/bodies become references
-const REF_SKEL = 12, REF_CHUNK = 8;
-let total = 0, saved = 0;
+// 3. context ledger, simulated exactly as src/frugal/index.mjs implements it, over sessions of
+//    5 consecutive tasks: an identical file block becomes a one-line reference; otherwise the
+//    skeleton is sent and only bodies already sent become references.
+const REF_BLOCK = 15, REF_CHUNK = 12;
+let total = 0, saved = 0, savedBlocks = 0;
 const ledgerPerRepo = {};
 for (const r of REPOS) {
   let t = 0, s = 0;
@@ -49,15 +51,17 @@ for (const r of REPOS) {
   for (let i = 0; i < rows.length; i += 5) {
     const sent = new Set();
     for (const row of rows.slice(i, i + 5)) for (const p of row.picks || []) {
-      const ks = 'S' + p.path + p.skel;
-      t += p.skelCost;
-      if (sent.has(ks)) s += Math.max(0, p.skelCost - REF_SKEL); else sent.add(ks);
-      for (const [h, c] of p.chunks) { t += c; if (sent.has(h)) s += Math.max(0, c - REF_CHUNK); else sent.add(h); }
+      const cost = p.skelCost + p.chunks.reduce((a, [, c]) => a + c, 0);
+      const blockKey = `B${p.path}|${p.skel}|${p.chunks.map(([h]) => h).sort().join(',')}`;
+      t += cost;
+      if (sent.has(blockKey)) { const g = Math.max(0, cost - REF_BLOCK); s += g; savedBlocks += g; continue; }
+      sent.add(blockKey);
+      for (const [h, c] of p.chunks) { if (sent.has(h)) s += Math.max(0, c - REF_CHUNK); else sent.add(h); }
     }
   }
   ledgerPerRepo[r] = s / t; total += t; saved += s;
 }
-const ledger = { savedShare: saved / total, perRepo: ledgerPerRepo, sessionSize: 5, budget: 8000 };
+const ledger = { savedShare: saved / total, wholeBlockShare: savedBlocks / total, perRepo: ledgerPerRepo, sessionSize: 5, budget: 8000 };
 
 // 4. intrinsic compression on each repo's latest snapshot
 const intrinsic = {};
@@ -76,7 +80,7 @@ for (const r of REPOS) {
       bodies += estimateTokens(c.text);
       const idsAll = rawIdentifiers(c.text); ids += idsAll.size;
       for (const g of Object.keys(gains)) {
-        const kept = pruneLines(c.lines, Number(g)).join('\n');
+        const kept = pruneLines(c.lines, Number(g), KEEP_LINES).join('\n');
         gains[g].tok += estimateTokens(kept);
         const k = rawIdentifiers(kept); let n = 0; for (const id of idsAll) if (k.has(id)) n++;
         gains[g].ids += n;

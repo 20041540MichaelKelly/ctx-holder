@@ -17,6 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readGitLog, History } from '../src/frugal/history.mjs';
 import { RepoIndex, analyzeBlob, fuse } from '../src/frugal/pipeline.mjs';
+import { KEEP_LINES } from '../src/frugal/pack.mjs';
 import { rawIdentifiers, estimateTokens, codeTerms } from '../src/frugal/tokenize.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -166,7 +167,7 @@ function passSignals(repos) {
 
 function passPack(weightsFile, repos) {
   const W = JSON.parse(readFileSync(weightsFile, 'utf8')); // { repo: {hist,co,graph,prior} }
-  const PRUNE = { minGain: Number(process.env.PRUNE_GAIN || 3), keepRe: /^\s*(def |class |func |function |export |return\b|raise\b|throw\b)/ };
+  const PRUNE = { minGain: Number(process.env.PRUNE_GAIN || 5), keepRe: KEEP_LINES };
   for (const repo of repos) {
     const t0 = Date.now();
     const rows = [];

@@ -74,7 +74,10 @@ export function lineInfo(window, line) {
   return b - a;
 }
 
-const STRUCTURAL = /^\s*([\])}>]+[;,)]*|\/\*\*?|\*\/)\s*$/; // closers and comment fences carry structure for ~1 token: always kept
+/** Lines pruning never drops: definitions, exports, returns and raises (used by bench and the live tool). */
+export const KEEP_LINES = /^\s*(def |class |func |function |export |return\b|raise\b|throw\b)/;
+
+const STRUCTURAL =/^\s*([\])}>]+[;,)]*|\/\*\*?|\*\/)\s*$/; // closers and comment fences carry structure for ~1 token: always kept
 
 /** Drop blank lines, and (if minGain > 0) lines that add < minGain compressed bytes. */
 export function pruneLines(lines, minGain = 0, keepRe = null) {
@@ -92,13 +95,22 @@ export function pruneLines(lines, minGain = 0, keepRe = null) {
   return out;
 }
 
-/** Render a file with the chosen chunk ids expanded; others shown as "⋯ n lines". */
-export function renderFile(unit, chosen, { full = false, prune = null } = {}) {
+/**
+ * Render a file with the chosen chunk ids expanded; others shown as "⋯ n lines".
+ * refs: optional Map(chunkId -> line) that replaces an expanded body (context ledger).
+ */
+export function renderFile(unit, chosen, { full = false, prune = null, refs = null } = {}) {
   const { lines, owner, chunks, path } = unit;
   const out = [`### ${path}`];
   let i = 0;
   while (i < lines.length) {
     const c = owner[i];
+    if (c >= 0 && refs && refs.has(c) && chosen.has(c)) {
+      let j = i; while (j + 1 < lines.length && owner[j + 1] === c) j++;
+      const indent = (lines[i].match(/^\s*/) || [''])[0];
+      out.push(`${indent}${refs.get(c)}`);
+      i = j + 1; continue;
+    }
     if (c >= 0 && !full && !chosen.has(c)) {
       let j = i; while (j + 1 < lines.length && owner[j + 1] === c) j++;
       const indent = (lines[i].match(/^\s*/) || [''])[0];
@@ -183,7 +195,7 @@ function finish(st, prune, order) {
   const picks = [];
   for (const s of st) if (s.picked) {
     blocks.push({ path: s.f.path, text: renderFile(s.f.unit, s.chosen, { prune }) });
-    picks.push({ path: s.f.path, skelCost: s.skelCost, skelText: renderFile(s.f.unit, new Set()),
+    picks.push({ path: s.f.path, unit: s.f.unit, chosen: new Set(s.chosen), skelCost: s.skelCost, skelText: renderFile(s.f.unit, new Set()),
       chunks: [...s.chosen].map((c) => s.f.unit.chunks[c]) });
   }
   const text = blocks.map((b) => b.text).join('\n\n');

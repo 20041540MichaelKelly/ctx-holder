@@ -76,3 +76,12 @@ const r2 = fc.contextFor('session token refresh fails after expiry', { budget: 4
 assert.ok(r2.reused > 0 && r2.text.includes('unchanged'), 'second call references instead of resending');
 
 console.log('frugal tests passed');
+
+// body-level ledger: a larger budget re-packs the same file with more bodies, so the block
+// differs, but bodies already sent must come back as references, not as code
+const fc2 = new FrugalContext(dir);
+fc2.contextFor('session token refresh fails after expiry', { budget: 150 });
+const r3 = fc2.contextFor('session token refresh fails after expiry', { budget: 400 });
+assert.ok(/body of \S+ unchanged since context_for call #1|identical to what context_for call #1/.test(r3.text), r3.text);
+assert.ok(r3.reused > 0);
+console.log('ledger tests passed');

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { readGitLog, History } from './history.mjs';
 import { RepoIndex, analyzeBlob } from './pipeline.mjs';
 import { estimateTokens } from './tokenize.mjs';
+import { renderFile, KEEP_LINES } from './pack.mjs';
 
 // Tuned on 900 commits from 6 repositories (bench/results/ranking.json, "globalWeights").
 export const TUNED_WEIGHTS = { hist: 0.5, co: 0, graph: 0.5, prior: 0.4 };
@@ -85,7 +86,7 @@ export class FrugalContext {
    * Context for a task description, packed into `budget` tokens.
    * dedupe: replace skeletons/bodies already sent in this session with references.
    */
-  contextFor(query, { budget = 4000, dedupe = true, topK = 30, prune = { minGain: 5 } } = {}) {
+  contextFor(query, { budget = 4000, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES } } = {}) {
     const idx = this.index();
     const ranking = idx.rank(query, TUNED_WEIGHTS);
     const res = idx.pack(query, ranking, budget, { topK, prune });
@@ -96,8 +97,23 @@ export class FrugalContext {
       const block = res.blocks.find((b) => b.path === p.path).text;
       const key = `B:${p.path}:${hash(block)}`;
       const prev = dedupe ? this.ledger.check(key) : undefined;
-      if (prev) { parts.push(`### ${p.path}\n(unchanged — identical to what context_for call #${prev} returned)`); reused += estimateTokens(block); }
-      else { parts.push(block); if (dedupe) this.ledger.mark(key, call); }
+      if (prev) { // whole block already sent: one line instead
+        parts.push(`### ${p.path}\n(unchanged — identical to what context_for call #${prev} returned)`);
+        reused += estimateTokens(block); continue;
+      }
+      // otherwise send the skeleton, but replace bodies already sent with a reference
+      const refs = new Map();
+      if (dedupe) for (const c of p.chosen) {
+        const ch = p.unit.chunks[c];
+        const k = `C:${p.path}:${hash(ch.text)}`;
+        const was = this.ledger.check(k);
+        if (was) refs.set(c, `⋯ body of ${ch.name} unchanged since context_for call #${was}`);
+        else this.ledger.mark(k, call);
+      }
+      const text = refs.size ? renderFile(p.unit, p.chosen, { prune, refs }) : block;
+      reused += estimateTokens(block) - estimateTokens(text);
+      parts.push(text);
+      if (dedupe) this.ledger.mark(key, call);
     }
     const text = parts.join('\n\n');
     const header = `Frugal Context #${call} · budget ${budget} · ~${estimateTokens(text)} tokens · ${res.picks.length} files` +
