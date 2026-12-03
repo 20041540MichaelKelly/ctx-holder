@@ -3,9 +3,11 @@
 // (and after /clear or compaction). Injects a small, budgeted project brief.
 import { readHookInput, openStore, envInt, safeMain } from './_common.mjs';
 import { formatMemory } from '../src/store.mjs';
+import { copyStatusline } from '../scripts/statusline-setup.mjs';
 
 safeMain(async () => {
   const input = await readHookInput();
+  try { copyStatusline(); } catch { /* keeps ~/.ctx-holder/statusline.mjs current; optional */ }
   const store = openStore(input);
   const { memories, fileSummaries } = store.stats();
   const rows = store.brief({ tokenBudget: envInt('CTX_HOLDER_BRIEF_TOKENS', 600) });

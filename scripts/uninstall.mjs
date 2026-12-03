@@ -23,6 +23,8 @@ if (!dry) {
   else console.log((r.stdout + r.stderr).trim() || 'MCP server removed.');
 }
 
+if (!dry) { const { uninstallStatusline } = await import('./statusline-setup.mjs'); uninstallStatusline(); }
+
 const settingsPath = join(homedir(), '.claude', 'settings.json');
 if (!existsSync(settingsPath)) { console.log('No ~/.claude/settings.json: no hooks to remove.'); process.exit(0); }
 const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));

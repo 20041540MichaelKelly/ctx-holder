@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-03)
+
+- Savings display that costs no tokens: a PostToolUse hook shows each `context_for` call's saving in the chat (`systemMessage`), an optional status line shows session and daily totals, and `ctx-holder savings` prints them in the terminal.
+- `ctx-holder statusline install | uninstall` sets the status line and keeps an existing one.
+- Optional dollar figures with `CTX_HOLDER_USD_PER_MTOK`.
+
 ## 0.3.0 (2026-12-03)
 
 - Installable as a Claude Code plugin (`/plugin install ctx-holder --marketplace 20041540MichaelKelly/ctx-holder`).

@@ -81,6 +81,15 @@ export class Store {
         VALUES (new.id, new.content, new.tags, new.files);
       END;
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS savings (
+        id INTEGER PRIMARY KEY,
+        project TEXT NOT NULL,
+        session TEXT,
+        ts INTEGER NOT NULL,
+        used INTEGER NOT NULL,
+        baseline INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS savings_project_ts ON savings (project, ts);
       CREATE TABLE IF NOT EXISTS file_summaries (
         project TEXT NOT NULL,
         path TEXT NOT NULL,
@@ -218,6 +227,35 @@ export class Store {
     const m = this.db.prepare('SELECT COUNT(*) AS n FROM memories WHERE project = ?').get(this.project);
     const f = this.db.prepare('SELECT COUNT(*) AS n FROM file_summaries WHERE project = ?').get(this.project);
     return { project: this.project, memories: Number(m.n), fileSummaries: Number(f.n) };
+  }
+
+  // ---------- savings log (read locally by the hook, status line and CLI; never sent to the model) ----------
+
+  /** One context_for call: tokens returned vs tokens for reading the same files whole. */
+  recordSaving({ used, baseline, ts = Date.now() }) {
+    this.db.prepare('INSERT INTO savings (project, ts, used, baseline) VALUES (?, ?, ?, ?)')
+      .run(this.project, ts, Math.round(used), Math.round(Math.max(baseline, used)));
+  }
+
+  /** Newest row recorded in the last `withinMs`, if any; tags it with the session id. */
+  claimLatestSaving(session, withinMs = 120_000) {
+    const r = this.db.prepare(
+      'SELECT * FROM savings WHERE project = ? AND session IS NULL AND ts >= ? ORDER BY id DESC LIMIT 1'
+    ).get(this.project, Date.now() - withinMs);
+    if (r && session) this.db.prepare('UPDATE savings SET session = ? WHERE id = ?').run(session, r.id);
+    return r;
+  }
+
+  /** Totals for this project; filter by `since` (ms epoch) and/or `session`. */
+  savingsTotal({ since = 0, session = null, allProjects = false } = {}) {
+    const where = ['ts >= ?']; const args = [since];
+    if (!allProjects) { where.push('project = ?'); args.push(this.project); }
+    if (session) { where.push('session = ?'); args.push(session); }
+    const r = this.db.prepare(
+      `SELECT COUNT(*) AS calls, COALESCE(SUM(used),0) AS used, COALESCE(SUM(baseline),0) AS baseline FROM savings WHERE ${where.join(' AND ')}`
+    ).get(...args);
+    const calls = Number(r.calls), used = Number(r.used), baseline = Number(r.baseline);
+    return { calls, used, baseline, saved: baseline - used, pct: baseline ? (baseline - used) / baseline : 0 };
   }
 
   // ---------- file summaries (RAPTOR-style leaves; directories roll them up) ----------

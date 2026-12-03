@@ -46,13 +46,15 @@ const wanted = {
   UserPromptSubmit: cmd('user-prompt-submit.mjs'),
   PreCompact: cmd('harvest.mjs'),
   SessionEnd: cmd('harvest.mjs'),
+  PostToolUse: cmd('savings.mjs'),
 };
+const MATCHERS = { PostToolUse: '^mcp__.*ctx-holder.*__context_for$' };
 let changed = false;
 for (const [event, command] of Object.entries(wanted)) {
   settings.hooks[event] ??= [];
   const present = settings.hooks[event].some((g) => (g.hooks || []).some((h) => h.command === command));
   if (!present) {
-    settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout: 10 }] });
+    settings.hooks[event].push({ ...(MATCHERS[event] ? { matcher: MATCHERS[event] } : {}), hooks: [{ type: 'command', command, timeout: 10 }] });
     changed = true;
     console.log(`+ hook ${event}`);
   }
@@ -65,6 +67,7 @@ else {
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
   console.log(`Updated ${settingsPath} (backup: settings.json.bak-ctx-holder)`);
 }
+console.log('\nOptional: show tokens saved in the Claude Code status bar (runs locally, costs no tokens):\n  node src/cli.mjs statusline install');
 console.log('\nNext: paste CLAUDE.md.snippet into your project CLAUDE.md, start `claude`, and ask it to call memory_stats.');
 console.log('Remove later with: node scripts/uninstall.mjs');
 console.log('\nIf ctx-holder saves you tokens, a star helps others find it: https://github.com/20041540MichaelKelly/ctx-holder');

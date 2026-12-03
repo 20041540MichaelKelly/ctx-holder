@@ -20,6 +20,11 @@ const HELP = `ctx-holder: spend fewer tokens in Claude Code
 Context (no AI involved):
   ctx-holder context "<task>" [--budget 4000]   most relevant code for a task, packed into a token budget
 
+Savings (read locally; showing them costs no tokens):
+  ctx-holder savings                 tokens saved by context_for: today, last 7 days, all time
+  ctx-holder statusline install      show savings in the Claude Code status bar (keeps any status line you have)
+  ctx-holder statusline uninstall    remove it again
+
 Memory (scoped to the current git repo):
   ctx-holder stats | recent [n] | brief
   ctx-holder recall "<query>"
@@ -46,7 +51,30 @@ async function main() {
       const t0 = Date.now();
       const r = new FrugalContext(root).contextFor(task, { budget: Number(flag('--budget', 4000)) });
       process.stdout.write(r.text + '\n');
-      process.stderr.write(`\n[ctx-holder] ${r.files.length} files, ~${r.tokens} tokens, ${Date.now() - t0} ms. Use it inside Claude Code: ${REPO}\n`);
+      process.stderr.write(`\n[ctx-holder] ${r.files.length} files, ~${r.sent} tokens instead of ~${r.baseline} for the whole files (${Math.round(100 * (1 - r.sent / Math.max(r.baseline, 1)))}% fewer), ${Date.now() - t0} ms. Use it inside Claude Code: ${REPO}\n`);
+      return;
+    }
+    case 'savings': {
+      const { Store } = await import('./store.mjs');
+      const { savedPhrase, fmtTok, startOfToday } = await import('./savings.mjs');
+      const s = new Store();
+      const row = (label, t) => console.log(`  ${label.padEnd(12)} ${t.calls ? `${savedPhrase(t)} · ${t.calls} calls · sent ~${fmtTok(t.used)} instead of ~${fmtTok(t.baseline)}` : 'no context_for calls yet'}`);
+      console.log(`ctx-holder savings for ${s.project}`);
+      row('today', s.savingsTotal({ since: startOfToday() }));
+      row('last 7 days', s.savingsTotal({ since: Date.now() - 7 * 864e5 }));
+      row('all time', s.savingsTotal());
+      row('all repos', s.savingsTotal({ allProjects: true }));
+      console.log('\nBaseline: the same files read whole. Tokens are estimated as characters / 4.' +
+        (process.env.CTX_HOLDER_USD_PER_MTOK ? '' : '\nSet CTX_HOLDER_USD_PER_MTOK (your input price per million tokens) to see dollars.'));
+      s.close();
+      return;
+    }
+    case 'statusline': {
+      const { installStatusline, uninstallStatusline } = await import('../scripts/statusline-setup.mjs');
+      const sub = argv[1], dry = argv.includes('--dry-run');
+      if (sub === 'install') installStatusline({ dry });
+      else if (sub === 'uninstall') uninstallStatusline({ dry });
+      else console.log('usage: ctx-holder statusline install | uninstall [--dry-run]');
       return;
     }
     case 'install': await import('../scripts/install.mjs'); return;

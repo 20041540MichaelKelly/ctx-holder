@@ -119,6 +119,9 @@ export class FrugalContext {
     const header = `Frugal Context #${call} · budget ${budget} · ~${estimateTokens(text)} tokens · ${res.picks.length} files` +
       (reused ? ` · ~${reused} tokens skipped as already sent` : '') +
       `\nLines shown as "⋯ n lines" are elided bodies; read the file (or ask a narrower question) if you need one.`;
-    return { text: `${header}\n\n${text}`, files: res.files, tokens: estimateTokens(text), reused, ranking: ranking.slice(0, 10) };
+    // Baseline for the savings display: the same files read whole (what a Read of each would return).
+    const baseline = res.picks.reduce((s, p) => s + estimateTokens(idx.blobs.get(p.path)?.text || ''), 0);
+    const out = `${header}\n\n${text}`;
+    return { text: out, files: res.files, tokens: estimateTokens(text), sent: estimateTokens(out), baseline, reused, ranking: ranking.slice(0, 10) };
   }
 }

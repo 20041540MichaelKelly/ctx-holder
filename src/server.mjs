@@ -106,6 +106,8 @@ function callTool(name, a = {}) {
     case 'context_for': {
       if (!frugal) frugal = new FrugalContext(store.project);
       const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || 4000, dedupe: a.dedupe !== false });
+      // Logged locally for the savings display (hook, status line, CLI); nothing extra goes to the model.
+      try { store.recordSaving({ used: r.sent, baseline: r.baseline }); } catch (e) { log('savings log:', e.message); }
       return r.text;
     }
     case 'recall': {
@@ -153,7 +155,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.3.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.4.0' },
         instructions:
           'Project memory. Call recall before exploring code or asking about past work; ' +
           'get_file_summary before reading big files; remember durable decisions/gotchas; ' +

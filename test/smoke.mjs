@@ -12,7 +12,7 @@ const proj = mkdtempSync(join(tmpdir(), 'ctxproj-'));
 mkdirSync(join(proj, '.git'));
 mkdirSync(join(proj, 'src'));
 writeFileSync(join(proj, 'src', 'auth.ts'), 'export function login() {}\n');
-const env = { ...process.env, CTX_HOLDER_DB: join(proj, 'test.db'), CLAUDE_PROJECT_DIR: proj };
+const env = { ...process.env, HOME: proj, USERPROFILE: proj, CTX_HOLDER_DB: join(proj, 'test.db'), CLAUDE_PROJECT_DIR: proj };
 
 const srv = spawn(process.execPath, ['--no-warnings', join(root, 'src/server.mjs')], { cwd: proj, env });
 let buf = ''; const waiters = new Map();
@@ -82,5 +82,21 @@ assert.equal(child.stdout, '');
 
 const hv = hook('harvest.mjs', { cwd: proj, transcript_path: '/nonexistent' });
 assert.equal(hv.status, 0);
+
+// Savings display: hook -> systemMessage (user only), status line, CLI. None of it reaches the model.
+const { Store } = await import(join(root, 'src/store.mjs'));
+const st = new Store({ dbPath: join(proj, 'test.db'), project: proj });
+st.recordSaving({ used: 2000, baseline: 9000 });
+st.close();
+const sv = hook('savings.mjs', { cwd: proj, session_id: 'S1', tool_name: 'mcp__plugin_ctx-holder_ctx-holder__context_for' });
+const msg = JSON.parse(sv.stdout).systemMessage;
+console.log('--- PostToolUse savings ---\n' + msg);
+assert.match(msg, /saved ~7\.0k \(78%\) tokens/);
+assert.equal(hook('savings.mjs', { cwd: proj, session_id: 'S1', tool_name: 'mcp__ctx-holder__context_for' }).stdout, '', 'each call is reported once');
+assert.equal(hook('savings.mjs', { cwd: proj, tool_name: 'Read' }).stdout, '');
+const sl = spawnSync(process.execPath, ['--no-warnings', join(proj, '.ctx-holder', 'statusline.mjs')],
+  { input: JSON.stringify({ session_id: 'S1', workspace: { project_dir: proj } }), encoding: 'utf8', env });
+console.log('--- status line ---\n' + sl.stdout);
+assert.match(sl.stdout, /session ↓7\.0k \(78%\)/);
 
 console.log('\nALL SMOKE TESTS PASSED');

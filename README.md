@@ -37,7 +37,7 @@ On Claude Code older than 2.1.275, use two steps instead:
 /plugin install ctx-holder@ctx-holder
 ```
 
-Restart Claude Code. You get the `context_for` tool, seven memory tools and four hooks. Nothing else to configure.
+Restart Claude Code. You get the `context_for` tool, seven memory tools and five hooks. Nothing else to configure.
 
 <details>
 <summary>Manual install from a clone (no plugin)</summary>
@@ -67,6 +67,32 @@ node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token
 ```
 
 To make Claude reach for it on its own, paste [`CLAUDE.md.snippet`](CLAUDE.md.snippet) into your project's `CLAUDE.md`.
+
+## See what you saved (costs no tokens)
+
+Every `context_for` call is logged on your machine: the tokens it sent and the tokens the same files would cost if read whole. Three places show the totals, and none of them sends anything to Claude.
+
+**In the chat, after each call.** A hook prints a line under the tool call:
+
+```
+ctx-holder saved ~4.8k (63%) tokens vs reading those files whole · session ~8.7k (65%) · today ~8.7k (65%)
+```
+
+It uses the hook's `systemMessage` field, which Claude Code shows to you and does not add to Claude's context. Turn it off with `CTX_HOLDER_SAVINGS=0`.
+
+**In the status bar.** Claude Code's status line runs locally and uses no API tokens. Add this to `~/.claude/settings.json` (the script is copied to `~/.ctx-holder/` the first time a session starts with the plugin):
+
+```json
+"statusLine": { "type": "command", "command": "node ~/.ctx-holder/statusline.mjs", "padding": 0 }
+```
+
+It shows `ctx-holder session ↓8.7k (65%) · today ↓8.7k (65%)`. From a clone, `node src/cli.mjs statusline install` does this for you, backs up your settings, and keeps any status line you already have (yours shows first). `statusline uninstall` puts it back.
+
+**In the terminal.** `node src/cli.mjs savings` prints today, the last 7 days, all time and all repos.
+
+To see dollars too, set `CTX_HOLDER_USD_PER_MTOK` to your model's input price per million tokens (for example `3`).
+
+What the numbers mean: the baseline assumes Claude would otherwise have read each of those files in full. Token counts are estimates (characters ÷ 4). In the benchmark, reaching every changed file took a median of 2,132 tokens against 9,729 for whole files ([paper](docs/PAPER.md)), so the live figure is a fair guide but not a measured bill.
 
 ## How it works
 
