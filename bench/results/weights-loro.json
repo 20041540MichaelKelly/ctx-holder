@@ -1,0 +1,38 @@
+{
+  "express": {
+    "hist": 0.5,
+    "co": 0,
+    "graph": 0.25,
+    "prior": 0
+  },
+  "flask": {
+    "hist": 0.5,
+    "co": 0,
+    "graph": 0.1,
+    "prior": 0.4
+  },
+  "cobra": {
+    "hist": 1,
+    "co": 0,
+    "graph": 0.5,
+    "prior": 0
+  },
+  "hono": {
+    "hist": 1,
+    "co": 0,
+    "graph": 0.5,
+    "prior": 0.2
+  },
+  "requests": {
+    "hist": 0.5,
+    "co": 0.1,
+    "graph": 1,
+    "prior": 0
+  },
+  "gin": {
+    "hist": 0.5,
+    "co": 0,
+    "graph": 0.5,
+    "prior": 0.4
+  }
+}

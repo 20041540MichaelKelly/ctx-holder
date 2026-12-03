@@ -51,9 +51,38 @@ claude mcp add --scope user ctx-holder -- node --no-warnings /ABS/PATH/ctx-holde
 | `harvest` hook (PreCompact / SessionEnd, opt-in) | MemGPT write-back | Durable decisions and gotchas survive compaction and session end. |
 | Stable `CLAUDE.md` + brief | Prompt caching | Keeping the session prefix stable lets Claude Code's caching do its job. |
 
+## Frugal Context: `context_for` (no AI involved)
+
+`context_for(task, token_budget = 4000)` returns the code most relevant to a task, packed into a hard
+token budget using only classical methods: identifier-aware BM25F, similar past commits, a decayed
+modification prior, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy
+knapsack, gzip-based line pruning, and a session ledger that replaces repeated blocks with references.
+
+Measured on 900 real commits from express, flask, cobra, hono, requests and gin
+(temporal splits, leave-one-repo-out tuning; see `bench/` and the paper):
+
+| | Whole files, BM25 (SWE-bench style) | Frugal Context |
+|---|---|---|
+| Median tokens until every changed file is in context | 9,729 | **2,132** |
+| Changed files in context at 4,000 tokens | 34.6% | **72.4%** |
+| Edited identifiers in context at 4,000 tokens | 34.4% | **59.9%** |
+| Edited identifiers in context at 8,000 tokens | 50.2% | **74.1%** |
+| Recall@5 of the ranking alone | 75.5% | **85.2%** |
+
+Tokens are estimated at 4 characters per token. Co-change mining was tested and added nothing,
+so it ships with weight 0. Reproduce with:
+
+```bash
+git clone https://github.com/<owner>/<repo> corpus/<repo>   # express flask cobra hono requests gin
+CORPUS=$PWD/corpus node bench/run.mjs signals                 # ~45 s
+node bench/tune.mjs                                           # ranking + leave-one-repo-out weights
+CORPUS=$PWD/corpus PRUNE_GAIN=5 node bench/run.mjs pack bench/results/weights-loro.json   # ~5 min
+CORPUS=$PWD/corpus node bench/report.mjs                      # budgets, ledger, compression, CIs
+```
+
 ## Tools
 
-`recall`, `remember`, `forget`, `recent`, `get_file_summary`, `set_file_summary`, `memory_stats`.
+`context_for`, `recall`, `remember`, `forget`, `recent`, `get_file_summary`, `set_file_summary`, `memory_stats`.
 Memories are scoped per project (nearest git root). Kinds: decision, fact, gotcha, todo, preference, summary.
 
 ## Configuration (env vars)
@@ -86,7 +115,8 @@ comment out the hooks), and compare `/cost` and whether the task succeeded. Tune
 
 ## Roadmap ideas
 
-- Embedding search (local model via Ollama, or sqlite-vec) alongside BM25 for synonym matches
-- Repo map (tree-sitter symbols) injected at SessionStart
+- End-to-end test of `context_for`: task success and dollars with and without it
+- Pseudo-relevance feedback (RM3) to expand vague task descriptions, still model-free
+- Symbol-level ranking and packing across files
 - Directory-level summaries generated from file summaries (full RAPTOR tree)
 - Memory consolidation: periodically merge near-duplicate memories

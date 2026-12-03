@@ -4,12 +4,31 @@
 
 import { createInterface } from 'node:readline';
 import { Store, KINDS, formatMemory } from './store.mjs';
+import { FrugalContext } from './frugal/index.mjs';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const store = new Store();
+let frugal = null; // built lazily: indexing is only paid for when context_for is used
 const log = (...a) => process.stderr.write(`[ctx-holder] ${a.join(' ')}\n`);
 
 const TOOLS = [
+  {
+    name: 'context_for',
+    description:
+      'Return the most relevant code for a task, packed into a token budget with no AI involved: files ranked by ' +
+      'identifier-aware BM25F, similar past commits and the import graph; shown as skeletons (signatures) with only ' +
+      'the function bodies that match the task expanded. Blocks already returned earlier in this session are ' +
+      'replaced by a one-line reference. Use this INSTEAD of reading many files when starting a task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'What you are trying to do, in plain words (an issue, a bug, a feature).' },
+        token_budget: { type: 'integer', minimum: 500, maximum: 32000, default: 4000 },
+        dedupe: { type: 'boolean', default: true, description: 'Skip blocks already sent in this session.' },
+      },
+      required: ['task'],
+    },
+  },
   {
     name: 'recall',
     description:
@@ -84,6 +103,11 @@ const TOOLS = [
 
 function callTool(name, a = {}) {
   switch (name) {
+    case 'context_for': {
+      if (!frugal) frugal = new FrugalContext(store.project);
+      const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || 4000, dedupe: a.dedupe !== false });
+      return r.text;
+    }
     case 'recall': {
       const rows = store.recall({ query: a.query, limit: a.limit, tokenBudget: a.token_budget, kinds: a.kinds });
       return rows.length ? rows.map(formatMemory).join('\n') : 'No matching memories.';
@@ -129,7 +153,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.1.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.2.0' },
         instructions:
           'Project memory. Call recall before exploring code or asking about past work; ' +
           'get_file_summary before reading big files; remember durable decisions/gotchas; ' +

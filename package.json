@@ -1,14 +1,23 @@
 {
   "name": "ctx-holder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Token-efficient long-term project memory for Claude Code (MCP server + hooks). Zero dependencies.",
+  "description": "Token-efficient project memory and model-free context selection for Claude Code (MCP server + hooks). Zero dependencies.",
   "type": "module",
-  "engines": { "node": ">=22.5" },
-  "bin": { "ctx-holder": "src/server.mjs", "ctx": "src/cli.mjs" },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "bin": {
+    "ctx-holder": "src/server.mjs",
+    "ctx": "src/cli.mjs"
+  },
   "scripts": {
     "start": "node --no-warnings src/server.mjs",
-    "test": "node --no-warnings test/smoke.mjs",
-    "install-claude": "node --no-warnings scripts/install.mjs"
+    "test": "node --no-warnings test/smoke.mjs && node --no-warnings test/frugal.mjs",
+    "install-claude": "node --no-warnings scripts/install.mjs",
+    "bench:signals": "node --no-warnings bench/run.mjs signals",
+    "bench:tune": "node --no-warnings bench/tune.mjs",
+    "bench:pack": "PRUNE_GAIN=5 node --no-warnings bench/run.mjs pack bench/results/weights-loro.json",
+    "bench:report": "node --no-warnings bench/report.mjs"
   }
 }

@@ -36,7 +36,7 @@ assert.equal(init.result.serverInfo.name, 'ctx-holder');
 srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
 const tools = (await rpc('tools/list')).result.tools.map((t) => t.name);
-assert.deepEqual(tools.sort(), ['forget', 'get_file_summary', 'memory_stats', 'recall', 'recent', 'remember', 'set_file_summary']);
+assert.deepEqual(tools.sort(), ['context_for', 'forget', 'get_file_summary', 'memory_stats', 'recall', 'recent', 'remember', 'set_file_summary']);
 
 console.log(await call('remember', { content: 'Auth uses JWT in httpOnly cookies, refresh tokens rotate every 15 minutes', kind: 'decision', importance: 8, files: ['src/auth.ts'] }));
 console.log(await call('remember', { content: 'Never run migrations against prod from a laptop; CI pipeline only', kind: 'gotcha', importance: 9 }));
