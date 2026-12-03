@@ -153,7 +153,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.2.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.3.0' },
         instructions:
           'Project memory. Call recall before exploring code or asking about past work; ' +
           'get_file_summary before reading big files; remember durable decisions/gotchas; ' +

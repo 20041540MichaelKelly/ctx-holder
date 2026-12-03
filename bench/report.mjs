@@ -12,7 +12,7 @@ import { REPOS, BUDGETS, isSource, isTest } from './run.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, 'results');
-const CORPUS = process.env.CORPUS || '/home/claude/corpus';
+const CORPUS = process.env.CORPUS || join(HERE, '..', 'corpus');
 const METHODS = ['wholeBm25', 'wholeFused', 'frugal', 'frugalPrune'];
 const mean = (xs) => { const v = xs.filter((x) => x != null); return v.reduce((a, b) => a + b, 0) / (v.length || 1); };
 const median = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };

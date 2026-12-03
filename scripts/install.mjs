@@ -19,6 +19,14 @@ if (maj < 22 || (maj === 22 && min < 5)) {
   console.error(`Node ${process.versions.node} found; ctx-holder needs Node >= 22.5 (built-in node:sqlite).`);
   process.exit(1);
 }
+// npx runs from a temporary cache; registering that path would break when the cache is cleaned.
+if (/[\\/]_npx[\\/]/.test(root)) {
+  console.error('This copy is running from the npx cache, which gets cleaned up. Install the plugin instead:\n' +
+    '  claude plugin marketplace add 20041540MichaelKelly/ctx-holder\n  claude plugin install ctx-holder@ctx-holder\n' +
+    'or clone the repo and run `node scripts/install.mjs` from the clone.');
+  process.exit(1);
+}
+console.log('Manual install. If you already installed the ctx-holder plugin, skip this: you would get duplicate hooks.\n');
 
 // 1) MCP server
 const add = ['mcp', 'add', '--scope', 'user', 'ctx-holder', '--', process.execPath, '--no-warnings', join(root, 'src', 'server.mjs')];
@@ -58,3 +66,5 @@ else {
   console.log(`Updated ${settingsPath} (backup: settings.json.bak-ctx-holder)`);
 }
 console.log('\nNext: paste CLAUDE.md.snippet into your project CLAUDE.md, start `claude`, and ask it to call memory_stats.');
+console.log('Remove later with: node scripts/uninstall.mjs');
+console.log('\nIf ctx-holder saves you tokens, a star helps others find it: https://github.com/20041540MichaelKelly/ctx-holder');

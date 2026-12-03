@@ -1,0 +1,31 @@
+{
+  "name": "ctx-holder",
+  "displayName": "ctx-holder",
+  "version": "0.3.0",
+  "description": "Token-efficient memory and model-free context selection for Claude Code: ranked project memory, file summaries, and a context_for tool that packs the most relevant code into a token budget using classical IR (no AI).",
+  "author": {
+    "name": "Michael Kelly",
+    "url": "https://github.com/20041540MichaelKelly"
+  },
+  "homepage": "https://github.com/20041540MichaelKelly/ctx-holder",
+  "repository": "https://github.com/20041540MichaelKelly/ctx-holder",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "context",
+    "tokens",
+    "mcp",
+    "bm25",
+    "retrieval",
+    "cost"
+  ],
+  "mcpServers": {
+    "ctx-holder": {
+      "command": "node",
+      "args": [
+        "--no-warnings",
+        "${CLAUDE_PLUGIN_ROOT}/src/server.mjs"
+      ]
+    }
+  }
+}

@@ -1,0 +1,283 @@
+# Frugal Context: Classical Retrieval and Compression for Token-Efficient Coding Agents
+
+Michael Kelly · December 2026 · Implementation: this repository (`src/frugal/`, `bench/`)
+
+## Abstract
+
+Coding agents spend most of their input tokens on code they do not need. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. The implementation is 1,002 lines of dependency-free JavaScript, shipped as an MCP tool for the Claude Code CLI.
+
+## 1 Introduction
+
+Most of what a coding agent pays for is input it did not need. Every turn re-sends instructions, file contents and history, and the model bills each input token whether it helped or not. Longer inputs also cost accuracy, not just money: models use information at the start and end of a long prompt better than the middle ([Liu et al., 2024](https://arxiv.org/abs/2307.03172)), and Chroma measured reliability falling as input length grows across 18 models, even on simple tasks ([Hong et al., 2025](https://research.trychroma.com/context-rot)).
+
+The leading answers to this problem are themselves neural. LLMLingua drops tokens using a small language model's perplexity ([Jiang et al., 2023](https://arxiv.org/abs/2310.05736)), Selective Context uses a language model's self-information ([Li et al., 2023](https://arxiv.org/abs/2310.06201)), and RAPTOR builds its summary tree with embeddings and LLM-written summaries ([Sarthi et al., 2024](https://arxiv.org/abs/2401.18059)). Each spends model compute to save model compute.
+
+This paper asks how far the problem can be pushed with no model at all. Our thesis is that a coding agent's context can be chosen and compressed with methods that predate large language models: probabilistic retrieval, mining of version history, graph ranking, program structure, lossless compression and budgeted selection. These run in milliseconds on a laptop, are deterministic and explainable, and cost no tokens to run.
+
+Contributions:
+
+1. **Frugal Context**, a pipeline that selects and packs repository context under a hard token budget using only classical methods. It extends prior work in four places: identifier-aware BM25F over code fields, fusion of text retrieval with history signals mined from git and import-graph propagation, query-conditioned skeleton elision that shrinks files rather than dropping them, and gzip-based information scoring as a model-free stand-in for self-information.
+2. **A context ledger** that removes repeated tokens across turns by content hash, so unchanged files and function bodies are referenced, not re-sent.
+3. **A token-budget benchmark** mined from public git history with a strict temporal split. It measures how many of the files a real commit changed are present in context at a given budget, with no LLM in the loop.
+4. **An open implementation** inside ctx-holder, a zero-dependency MCP server for the Claude Code CLI, with ablations for each component.
+
+## 2 Related work
+
+Prior work splits into five strands, and Frugal Context borrows its mechanism from each while replacing the neural parts.
+
+**Memory architectures for agents.** MemGPT treats the context window like main memory and external storage like disk, paging information between tiers ([Packer et al., 2023](https://arxiv.org/abs/2310.08560)). Generative Agents ranks memories by an equally weighted sum of recency, importance and relevance, each min-max scaled to [0, 1]. Recency decays by a factor of 0.995 per sandbox game hour since a memory was last retrieved, importance is a 1 to 10 score from the language model, and relevance is the cosine similarity of embedding vectors ([Park et al., 2023](https://arxiv.org/pdf/2304.03442)). RAPTOR recursively clusters chunks by their embeddings and summarises each cluster with a language model, building a tree so retrieval can pick the level of detail ([Sarthi et al., 2024](https://arxiv.org/abs/2401.18059)). Our earlier ctx-holder release adopted all three ideas, but still relied on the model to write summaries.
+
+**Prompt compression.** Selective Context prunes lexical units with low self-information under a base causal language model ([Li et al., 2023](https://arxiv.org/abs/2310.06201)). LLMLingua adds a budget controller and token-level iterative compression, reporting up to 20x compression with little performance loss ([Jiang et al., 2023](https://arxiv.org/abs/2310.05736)). For code, LongCodeZip is training-free and model-agnostic, but it still ranks code by conditional perplexity under a code language model; it reports up to 5.6x compression without degrading task performance ([Shi et al., 2025](https://arxiv.org/abs/2510.00446)). All three need a language model at compression time.
+
+**Repository-level retrieval for agents.** SWE-bench's baseline retrieves files with BM25; at a 27,000-token limit, BM25 retrieved a superset of the gold files in only about 40% of instances ([Jimenez et al., 2024](https://arxiv.org/pdf/2310.06770)). Agentless localises hierarchically from files to classes or functions to edit locations, mixing LLM-based and classic IR-based localisation ([Xia et al., 2024](https://arxiv.org/html/2407.01489v2)). Aider's repo map uses tree-sitter to extract definitions and references, ranks files with a graph ranking algorithm ([Aider, 2023](https://aider.chat/2023/10/22/repomap.html)), implemented as PageRank personalised toward the files in the chat, under a token budget ([DeepWiki](https://deepwiki.com/Aider-AI/aider/4.1-repository-mapping)). Recent agents return code skeletons instead of bodies to save context ([SWE-Adept, 2026](https://arxiv.org/html/2603.01327v1)).
+
+**Mining software history.** ROSE mined association rules from version histories: after one change it predicted 26% of further files, and its top three suggestions held a correct location 64% of the time ([Zimmermann et al., 2004](https://www.st.cs.uni-saarland.de/papers/icse2004/?lang=en)). In IR-based bug localisation, BugLocator combined a revised vector space model with similar past fixes ([Zhou et al., 2012](https://works.bepress.com/david_lo/73)), and priors estimated from version histories raised mean average precision by as much as 30% ([Sisman and Kak, 2012](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_ieee_primary_6224299)). Splitting identifiers such as `userId` into words is standard preprocessing for code search ([Enslen et al., 2009](https://dblp.org/rec/conf/msr/EnslenHPV09)). Its benefit is not universal: in one feature-location study, better splitting helped an IR-only technique in some cases but not a technique that also used dynamic analysis ([Dit et al., 2011](https://www.cs.wm.edu/~denys/pubs/ICPC2011-IdentifierSplitting.pdf)).
+
+**Model-free scoring and selection.** BM25F extends BM25 to weighted fields such as titles and body text ([Robertson and Zaragoza, 2009](https://staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf)). Gzip distance with nearest neighbours was reported to match non-pretrained neural classifiers on six of seven in-distribution datasets, with no training ([Jiang et al., 2022](https://arxiv.org/abs/2212.09410v1)). Those results were later found to rely on optimistic tie-breaking; corrected numbers show some loss when training data is plentiful, and simple bag-of-words matching does as well or better ([Opitz, 2023](https://arxiv.org/abs/2307.15002v2)). We use a compressor only to score lines within a file, not to classify, but the caveat stands. Maximal Marginal Relevance trades query relevance against redundancy when choosing passages ([Carbonell and Goldstein, 1998](https://people.eng.unimelb.edu.au/ammoffat/sigir98/abstracts/carbonell.html)). On the cost side, Anthropic bills cache reads at 0.1x the base input price on most models, so a stable prefix is cheap to repeat ([Anthropic pricing](https://docs.anthropic.com/en/docs/about-claude/pricing)).
+
+**The gap.** History and text have been fused for bug localisation, and graphs and budgets for repo maps. We found no work that combines history, text, graph and structure-aware compression into one budgeted packer for LLM context and reports results as recall at a token budget. Tools such as DiffContext pair graph retrieval and BM25 under a budget and grade themselves on git history ([DiffContext](https://mcpservers.org/servers/trakshan-mishra/diffcontext)), the closest prior system we found. Section 5 tests whether the combination pays off.
+
+## 3 Method
+
+Frugal Context answers one question: given a repository snapshot, a task description q and a token budget B, which rendered views of which files should the model see? It answers in two stages, ranking then packing, and uses no learned model at any step.
+
+```mermaid
+flowchart TB
+  T[Task text] --> R
+  S[Repository snapshot] --> R
+  H["Git history (earlier commits only)"] --> R
+  subgraph R[1 Rank files]
+    B1[Identifier-aware BM25F] --> F[Two-stage fusion]
+    B2[Similar past commits] --> F
+    B3[Modification prior] --> F
+    B4[Import-graph PageRank] --> F
+  end
+  R --> P
+  subgraph P[2 Pack into the token budget B]
+    K1[Skeletons] --> KS[Ratio-greedy knapsack]
+    K2[Query-matched bodies] --> KS
+    K3[Gzip line pruning] --> KS
+  end
+  P --> L[Context ledger] --> O[Context of at most B tokens]
+```
+
+*Co-change mining was tested and given weight 0 (Section 5.2).*
+
+### 3.1 Code-aware terms
+
+Every identifier is split at camelCase, underscores and digit boundaries, so `refreshSessionToken` yields `refresh`, `session`, `token`. Its joined form `refreshsessiontoken` is kept too, so exact names still match strongly. Parts are lower-cased and lightly stemmed (plural and -ing/-ed suffixes). English function words and shared keywords of JavaScript, TypeScript, Python and Go are dropped.
+
+### 3.2 Identifier-aware BM25F
+
+Each file is a document with three fields: its path, the names of its definitions, and its full text. Scores follow BM25F with field weights w and length normalisation b: path (w = 2.0, b = 0.3), definitions (1.5, 0.5), text (1.0, 0.75), and k1 = 1.2. These values were fixed before any evaluation and were not tuned.
+
+$$\tilde{tf}_t(d)=\sum_{f}\frac{w_f\,tf_{t,f}(d)}{1-b_f+b_f\,\frac{|d_f|}{\overline{|d_f|}}}\qquad \mathrm{score}(d,q)=\sum_{t\in q}\mathrm{idf}(t)\,\frac{\tilde{tf}_t(d)}{k_1+\tilde{tf}_t(d)}$$
+
+### 3.3 History signals
+
+Three signals come from `git log`, using only commits made before the task.
+
+- **Similar past commits.** Past commit messages are indexed with BM25. The 20 most similar give their score to the files they touched, split evenly across those files. Commits touching more than 20 files are not indexed. This is BugLocator's "similar bugs" idea with messages in place of bug reports.
+- **Co-change.** For files a and b, confidence(a to b) is the number of commits that changed both, divided by the commits that changed a. Rules need support of at least 2, and commits touching more than 20 files are ignored, because large commits such as reformatting tie unrelated files together. Scores spread from the top 10 first-stage files.
+- **Modification prior.** Each file accumulates a weight of 1 per commit that touches it, decayed by 0.995 per later commit. In the live tool, files with uncommitted changes get the maximum prior, since they are being worked on now; the benchmark has no uncommitted files.
+
+All three switch off until a repository has 20 commits, because a near-empty history produces noise rather than signal.
+
+### 3.4 Import graph
+
+Imports are resolved by path rules rather than a parser: relative specifiers for JavaScript and TypeScript, dotted and relative modules for Python, and module-prefixed packages for Go (read from `go.mod`). Files in one Go package of up to 60 files are also linked weakly, because they share a namespace. Personalised PageRank runs on this undirected graph from the top 10 first-stage files, with restart probability 0.25 for 25 iterations.
+
+### 3.5 Fusion
+
+Each signal is divided by its maximum for the query, then combined in two stages, because co-change and PageRank need seeds.
+
+$$s_1(d)=\mathrm{BM25F}(d)+w_h\,\mathrm{hist}(d)\qquad s(d)=s_1(d)+w_c\,\mathrm{co}(d)+w_g\,\mathrm{ppr}(d)+w_p\,\mathrm{prior}(d)$$
+
+The four weights are chosen by grid search to maximise recall@5. In evaluation, every repository uses weights tuned on the other five only. The shipped default, tuned on all six, is w_h = 0.5, w_c = 0, w_g = 0.5, w_p = 0.4.
+
+### 3.6 Skeletons and query-conditioned elision
+
+A file is split into a skeleton and elidable chunks. The skeleton keeps every line outside function bodies (imports, signatures, class headers, top-level statements and comments), plus the first line of a body when that line is a docstring or comment. Each leaf definition's body becomes a chunk, shown in the skeleton as `⋯ n lines`. Bodies shorter than two lines stay in the skeleton. A run of more than 12 top-level lines (module code, large literals) also becomes a chunk after its first 3 lines.
+
+Whole-file packing forces an all-or-nothing choice per file. Instead, skeletons and bodies are separate items in a knapsack. A file's skeleton is worth a share α of its relevance, and its bodies share the rest in proportion to how well each matches the query.
+
+$$p_d=\left(\frac{s(d)}{\max_{d'}s(d')}\right)^{\gamma}\qquad v(\mathrm{skel}_d)=\alpha\,p_d\qquad v(\mathrm{body}_{d,j})=(1-\alpha)\,p_d\,\frac{m_j+\phi\,\bar m}{\sum_k (m_k+\phi\,\bar m)}$$
+
+Here m_j is the body's BM25-style match to the query (idf times saturated term frequency), with γ = 2, α = 0.35 and floor φ = 0.1. A body can only be bought together with or after its file's skeleton. The packer repeatedly takes the affordable item with the best value per token, over the top 30 files. It packs to 98% of B, renders, and trims the last bodies if the real text still exceeds B.
+
+### 3.7 Compression-based line pruning
+
+Selective Context drops text with low self-information under a language model. We replace the model with a compressor. A line's information is the number of bytes it adds to a deflate stream that already holds the preceding 1,024 characters.
+
+$$I(\ell\mid W)=\left|\mathrm{deflate}(W\,\Vert\,\ell)\right|-\left|\mathrm{deflate}(W)\right|$$
+
+Inside expanded bodies, blank lines are dropped, and so are lines adding fewer than 5 bytes. Lines that start a definition or an export, or that return, raise or throw, are always kept, as are closing brackets and comment fences, which carry structure for about one token each. Costs are computed after pruning, so the freed tokens are spent on more context.
+
+### 3.8 Context ledger
+
+Within a session, every file block and every expanded body returned is recorded by path and content hash. If a later call would return an identical file block, it sends a one-line reference to the earlier call instead. Otherwise it sends the skeleton, and replaces each body already sent with a one-line reference. This targets stateless pipelines that rebuild context on every call. In an interactive session, the earlier text is often still in the conversation prefix, where prompt caching already makes it cheap.
+
+## 4 Implementation in ctx-holder
+
+Frugal Context ships as 1,002 lines of plain JavaScript inside ctx-holder, with no npm dependencies. It runs on Node 22.5 or later and uses only the standard library: `zlib` for deflate and `child_process` for git.
+
+| Module | Lines | Role |
+| --- | --- | --- |
+| `src/frugal/tokenize.mjs` | 84 | Identifier splitting, light stemmer, stop list, token estimate |
+| `src/frugal/parse.mjs` | 160 | Definitions, signatures, bodies and imports for JS/TS, Python and Go |
+| `src/frugal/bm25.mjs` | 77 | BM25 and BM25F |
+| `src/frugal/history.mjs` | 118 | `git log` reader, similar commits, co-change, decayed prior |
+| `src/frugal/graph.mjs` | 94 | Import resolution and personalised PageRank |
+| `src/frugal/pack.mjs` | 218 | Skeletons, chunks, gzip pruning, knapsack packer |
+| `src/frugal/pipeline.mjs` | 127 | Index, fusion and ranking |
+| `src/frugal/index.mjs` | 124 | Live working-tree index, context ledger |
+
+The parser uses regular expressions with brace matching for JavaScript, TypeScript and Go, and indentation for Python. It is not a full parser. One fix mattered in practice: the brace that opens a body is taken to be the one that ends the signature line. Otherwise TypeScript generics such as `<E extends Env = {}>` close a class after three lines.
+
+The MCP server gains one tool, `context_for(task, token_budget, dedupe)`. It indexes the working tree lazily, caching each file's analysis by path, modification time and size, and re-reads history only when `HEAD` moves. On ctx-holder's own repository a cold call took 205 ms and a warm one 123 ms. In the benchmark, indexing a snapshot and computing every signal averaged about 50 ms per task, including the git reads.
+
+The benchmark (`bench/run.mjs`, `tune.mjs`, `report.mjs`) and its raw results live in the same repository, so every number in Section 5 can be regenerated with three commands.
+
+## 5 Evaluation
+
+On 900 real commits from six repositories, Frugal Context put the code a change needed into context with far fewer tokens than whole-file BM25. It needed a median of 2,132 tokens to include every changed file, against 9,729. At any fixed budget it covered more files and more of the edited code.
+
+### 5.1 Setup
+
+The benchmark replays git history. For each test commit, the repository is indexed as it stood at the commit's parent, and history signals see only earlier commits. The query is the commit message, with trailers, issue numbers and URLs removed. The gold set is the non-test source files the commit modified.
+
+Test commits are the 150 most recent qualifying commits per repository, drawn from the last 70% of history. A commit qualifies if it modifies 1 to 6 non-test source files, touches at most 10 source files in total, is not a merge, release, version bump or revert, and has a message with at least three content terms. Test files are excluded from the index for every method, since the gold set excludes them.
+
+| Repository | Language | Test window | Indexed files (mean) | Gold files per commit (mean) |
+| --- | --- | --- | --- | --- |
+| [expressjs/express](https://github.com/expressjs/express) | JavaScript | Nov 2015 to Oct 2026 | 55 | 1.26 |
+| [pallets/flask](https://github.com/pallets/flask) | Python | Feb 2022 to Oct 2026 | 33 | 1.67 |
+| [spf13/cobra](https://github.com/spf13/cobra) | Go | Jun 2019 to Apr 2026 | 19 | 1.41 |
+| [honojs/hono](https://github.com/honojs/hono) | TypeScript | Aug 2026 to Nov 2026 | 241 | 1.30 |
+| [psf/requests](https://github.com/psf/requests) | Python | Dec 2018 to Jun 2026 | 19 | 1.28 |
+| [gin-gonic/gin](https://github.com/gin-gonic/gin) | Go | Mar 2024 to Oct 2026 | 55 | 1.25 |
+
+Two measures need no language model:
+
+- **File recall at budget B**: the share of gold files present in the packed context, as a skeleton or more.
+- **Evidence recall at budget B**: the share of identifiers (3 or more characters, keywords excluded) on the lines the commit removed or edited that appear in the packed text of their own file. For pure insertions, the neighbouring old lines are used. 887 of the 900 commits have evidence identifiers.
+
+Evidence recall is the stricter test. A skeleton puts a file in front of the model, but only an expanded body shows the code being changed.
+
+The baseline is the SWE-bench retriever: BM25 over plain lower-case tokens, with whole files packed in rank order and any file that no longer fits skipped. Tokens are estimated at 4 characters per token for every method. Fusion weights are tuned leave-one-repository-out, so each repository is scored with weights chosen on the other five. Intervals are paired bootstrap 95% intervals over the 900 commits.
+
+### 5.2 Ranking
+
+Full fusion raised recall@5 from 75.5% to 85.2% over plain BM25, a gain of 9.6 points (95% interval 7.2 to 12.3). MRR rose by 9.6 points (7.1 to 12.1).
+
+| Ranking | Recall@1 | Recall@5 | Recall@10 | MRR |
+| --- | --- | --- | --- | --- |
+| Recency prior only | 20.4% | 52.4% | 71.2% | 0.402 |
+| BM25, plain tokens (SWE-bench) | 41.1% | 75.5% | 86.4% | 0.624 |
+| BM25 + identifier splitting | 44.6% | 81.8% | 90.8% | 0.662 |
+| BM25F (path, definitions, text) | 47.1% | 83.2% | 91.7% | 0.683 |
+| BM25F + similar past commits | 50.4% | 85.0% | 94.3% | 0.720 |
+| BM25F + co-change | 47.3% | 83.1% | 92.2% | 0.688 |
+| BM25F + import graph | 45.3% | 82.5% | 92.3% | 0.674 |
+| BM25F + modification prior | 49.2% | 84.5% | 93.9% | 0.707 |
+| **Full fusion** | **50.6%** | **85.2%** | **94.3%** | **0.721** |
+| Full minus similar commits | 46.0% | 82.9% | 93.2% | 0.686 |
+| Full minus co-change | 51.0% | 85.2% | 94.6% | 0.724 |
+| Full minus import graph | 49.1% | 84.6% | 94.1% | 0.709 |
+| Full minus prior | 51.0% | 85.5% | 94.3% | 0.721 |
+
+Two cheap changes did most of the work. Identifier splitting alone added 6.3 points of recall@5, and similar past commits added the most of any history signal. Co-change, the classic ROSE signal, added nothing once text retrieval was present: removing it left recall@5 unchanged. The tuner set its weight to zero for five of six held-out repositories.
+
+### 5.3 Recall at a token budget
+
+At every budget, Frugal Context held more of the needed files and more of the edited code than whole-file packing. At 4,000 tokens it held 72.4% of gold files against 34.6% for BM25 with whole files, and 59.9% of evidence identifiers against 34.4%. The evidence gain was 25.1 points (22.1 to 28.3).
+
+![Recall against token budget](figures/recall-vs-budget.png)
+
+The gain is not just better ranking. With the same fused ranking, whole-file packing still trailed Frugal Context by 16.2 evidence points at 4,000 tokens (13.4 to 19.1). Seen as savings, Frugal Context at 8,000 tokens matched the evidence recall of whole-file BM25 at 16,000 (74.1% against 73.5%). At 2,000 tokens it held more gold files (59.3%) than whole-file BM25 did at 8,000 (49.7%).
+
+### 5.4 Tokens until every needed file is present
+
+Walking down each ranking until every gold file is included, skeletons from the fused ranking needed a median of 2,132 tokens. Whole files ranked by BM25 needed 9,729, about 4.6 times as many. Whole files ranked by fusion needed 10,874: fusion tends to rank large, central files higher, which costs tokens when they are sent whole.
+
+![Tokens until every changed file is in context](figures/tokens-to-full-recall.png)
+
+The saving holds in every repository but varies widely: almost 10 times in hono and 8 times in express, but only 1.3 times in gin, where many one-line function bodies stay in the skeleton (Section 5.5).
+
+### 5.5 Skeletons and compression-based pruning
+
+Skeletons alone are 18% to 25% of full file size in four repositories, and 46% in gin. Gin is dense with small functions, 7.0 per 100 lines against 2.7 to 4.3 elsewhere, and 43% of them have one-line bodies, which stay in the skeleton.
+
+| Repository | Skeleton / full file | Body tokens removed, gain 5 | Identifiers kept, gain 5 | Body tokens removed, gain 8 | Identifiers kept, gain 8 |
+| --- | --- | --- | --- | --- | --- |
+| express | 18.0% | 4.7% | 99.95% | 12.0% | 98.2% |
+| flask | 25.0% | 4.6% | 99.8% | 10.1% | 98.5% |
+| cobra | 22.0% | 6.1% | 99.6% | 12.9% | 98.0% |
+| hono | 18.7% | 9.7% | 98.9% | 20.9% | 95.0% |
+| requests | 21.9% | 4.8% | 99.6% | 11.7% | 97.1% |
+| gin | 46.3% | 3.5% | 99.6% | 11.0% | 97.0% |
+
+Pruning by compressed information removes 3.5% to 9.7% of body tokens at a 5-byte threshold, while keeping at least 98.9% of the distinct identifiers in each body. End to end its effect is small. With the freed tokens spent on more bodies, evidence recall at 4,000 tokens rose by 0.9 points (0.2 to 1.6), but file recall at 2,000 tokens fell by 0.6 points (0.1 to 1.3).
+
+### 5.6 Context ledger
+
+Over sessions of five consecutive tasks at an 8,000-token budget, the ledger as implemented saved 15.6% of packed tokens: 6.4% from file blocks identical to earlier ones, and the rest from bodies already sent. The saving ranged from 8.6% in hono, the largest and fastest-moving repository, to 23.7% in express. This is a simulation: consecutive commits stand in for the turns of one working session.
+
+## 6 Discussion, limitations and threats to validity
+
+The largest saving comes from refusing the all-or-nothing choice of whole-file packing. Most of a file's tokens sit in bodies unrelated to the task. A skeleton buys breadth at 18% to 25% of a file's tokens in five of six repositories, and query-matched bodies buy depth only where the task points. Better ranking helps too, but in Section 5.3 the packing change was worth more than the ranking change at every budget.
+
+**Why co-change failed.** We expected co-change to help, given ROSE's results. Two explanations fit the data. Similar-commit retrieval already captures much of the same coupling, because files that change together tend to appear under similar messages. And 91% of test commits change one or two files, which leaves little room for "what else changes with this" to help. We report the signal as ineffective here, not as harmful, and ship it with weight zero.
+
+**Threats to validity.**
+
+- *Queries are commit messages.* They are written after the change and may name the files or functions involved. Real issue reports are often vaguer, so absolute recall here is likely optimistic for every method. The relative ordering may also shift.
+- *Proxy metrics.* File and evidence recall measure whether the needed code is in context, not whether a model then solves the task. No language model was run, by design. An end-to-end test of task success and cost is the obvious next step.
+- *Estimated tokens.* No BPE tokenizer was available offline, so all counts use 4 characters per token. Real tokenizers merge runs of whitespace, so indented code may cost fewer tokens than estimated. The bias applies to every method, but not necessarily equally.
+- *Small repositories.* Five of the six index fewer than 60 files on average. Monorepos with thousands of files are untested; retrieval will be harder there, and the advantage of skeletons may grow with file size.
+- *Uneven windows.* Hono's 150 test commits span four months; Express's span eleven years. Signals that depend on history density behave differently across these windows.
+- *Approximate parsing.* The parser is regular expressions plus brace and indentation matching, for four languages only. It can misplace a body; one such bug (TypeScript generics) was found and fixed during development.
+- *Tuning.* Weights come from a coarse grid over six repositories. Leave-one-out tuning keeps test repositories out of their own tuning, but the BM25F field weights were set by hand once and never tuned.
+
+**Where the ledger matters.** In an interactive Claude Code session, earlier tool results usually remain in the conversation prefix, where cache reads cost 0.1x the base input price on most models. The ledger's 15.6% saving applies mainly to stateless pipelines that rebuild context on every call.
+
+**Relation to neural compressors.** Frugal Context does not compete with LLMLingua or LongCodeZip so much as precede them. It decides which code enters the prompt at zero model cost. A neural compressor could still run on the result, now over a smaller and more relevant input.
+
+## 7 Conclusion and future work
+
+Classical methods go a long way. Identifier-aware BM25F, similar past commits, an import graph, skeletons and a ratio-greedy knapsack, all running in about 50 ms with no model, put the code a change needs into context with roughly a quarter of the tokens of whole-file retrieval. At a fixed budget they cover far more of it. Each component is old; what is new is combining them under a hard token budget and measuring the result in tokens.
+
+Future work, in order of expected value:
+
+1. **End-to-end cost and success.** Run a coding agent with and without `context_for` on real issues and measure task success, input tokens and dollars.
+2. **Pseudo-relevance feedback.** Expand vague queries with terms from the top-ranked files (RM3-style), still model-free, to narrow the gap between commit messages and real issue text.
+3. **Symbol-level ranking.** Rank and pack individual definitions across files, not only bodies within chosen files.
+4. **A real tokenizer and larger repositories.** Re-measure budgets with a BPE tokenizer and on monorepos with thousands of files.
+5. **Adaptive skeleton share.** Let α vary per query: broad questions favour skeletons, pinpointed bugs favour bodies.
+
+## References
+
+1. Carbonell, J. and Goldstein, J. (1998). [The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries](https://people.eng.unimelb.edu.au/ammoffat/sigir98/abstracts/carbonell.html). SIGIR.
+2. Dit, B., Guerrouj, L., Poshyvanyk, D. and Antoniol, G. (2011). [Can Better Identifier Splitting Techniques Help Feature Location?](https://www.cs.wm.edu/~denys/pubs/ICPC2011-IdentifierSplitting.pdf) ICPC.
+3. Enslen, E., Hill, E., Pollock, L. and Vijay-Shanker, K. (2009). [Mining Source Code to Automatically Split Identifiers for Software Analysis](https://dblp.org/rec/conf/msr/EnslenHPV09). MSR.
+4. Hong, K., Troynikov, A. and Huber, J. (2025). [Context Rot: How Increasing Input Tokens Impacts LLM Performance](https://research.trychroma.com/context-rot). Chroma technical report.
+5. Jiang, H., Wu, Q., Lin, C.-Y., Yang, Y. and Qiu, L. (2023). [LLMLingua: Compressing Prompts for Accelerated Inference of Large Language Models](https://arxiv.org/abs/2310.05736). EMNLP.
+6. Jiang, Z., Yang, M. Y. R., Tsirlin, M., Tang, R. and Lin, J. (2022). [Less is More: Parameter-Free Text Classification with Gzip](https://arxiv.org/abs/2212.09410v1). arXiv:2212.09410. Published with Y. Dai as ["Low-Resource" Text Classification: A Parameter-Free Classification Method with Compressors](https://aclanthology.org/2023.findings-acl.426), Findings of ACL 2023.
+7. Jimenez, C. E., Yang, J., Wettig, A., et al. (2024). [SWE-bench: Can Language Models Resolve Real-World GitHub Issues?](https://arxiv.org/pdf/2310.06770) ICLR.
+8. Li, Y., Dong, B., Lin, C. and Guerin, F. (2023). [Compressing Context to Enhance Inference Efficiency of Large Language Models](https://arxiv.org/abs/2310.06201). EMNLP.
+9. Liu, N. F., Lin, K., Hewitt, J., et al. (2024). [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172). TACL.
+10. Opitz, J. (2023). [Gzip versus Bag-of-Words for Text Classification with KNN](https://arxiv.org/abs/2307.15002v2). arXiv.
+11. Packer, C., Wooders, S., Lin, K., et al. (2023). [MemGPT: Towards LLMs as Operating Systems](https://arxiv.org/abs/2310.08560). arXiv.
+12. Park, J. S., O'Brien, J. C., Cai, C. J., et al. (2023). [Generative Agents: Interactive Simulacra of Human Behavior](https://arxiv.org/pdf/2304.03442). UIST.
+13. Robertson, S. and Zaragoza, H. (2009). [The Probabilistic Relevance Framework: BM25 and Beyond](https://staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf). Foundations and Trends in IR.
+14. Sarthi, P., Abdullah, S., Tuli, A., et al. (2024). [RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval](https://arxiv.org/abs/2401.18059). ICLR.
+15. Shi, Y., Qian, Y., Zhang, H., Shen, B. and Gu, X. (2025). [LongCodeZip: Compress Long Context for Code Language Models](https://arxiv.org/abs/2510.00446). ASE.
+16. Sisman, B. and Kak, A. C. (2012). [Incorporating Version Histories in Information Retrieval Based Bug Localization](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_ieee_primary_6224299). MSR.
+17. Xia, C. S., Deng, Y., Dunn, S. and Zhang, L. (2024). [Agentless: Demystifying LLM-based Software Engineering Agents](https://arxiv.org/html/2407.01489v2). arXiv.
+18. Zhou, J., Zhang, H. and Lo, D. (2012). [Where Should the Bugs Be Fixed? More Accurate Information Retrieval-Based Bug Localization Based on Bug Reports](https://works.bepress.com/david_lo/73). ICSE.
+19. Zimmermann, T., Weißgerber, P., Diehl, S. and Zeller, A. (2004). [Mining Version Histories to Guide Software Changes](https://www.st.cs.uni-saarland.de/papers/icse2004/?lang=en). ICSE.
+20. Aider (2023). [Building a better repository map with tree sitter](https://aider.chat/2023/10/22/repomap.html). Blog post.
+21. DeepWiki. [Aider: repository mapping](https://deepwiki.com/Aider-AI/aider/4.1-repository-mapping). Third-party code walkthrough of `aider/repomap.py`.
+22. Anthropic. [Pricing: prompt caching](https://docs.anthropic.com/en/docs/about-claude/pricing). Documentation.
+23. SWE-Adept (2026). [Two-agent localisation and resolution with code skeletons](https://arxiv.org/html/2603.01327v1). arXiv.
+24. DiffContext. [Context compiler for LLM coding agents](https://mcpservers.org/servers/trakshan-mishra/diffcontext). MCP server listing.

@@ -23,7 +23,7 @@ import { rawIdentifiers, estimateTokens, codeTerms } from '../src/frugal/tokeniz
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, 'results');
 mkdirSync(OUT, { recursive: true });
-const CORPUS = process.env.CORPUS || '/home/claude/corpus';
+const CORPUS = process.env.CORPUS || join(HERE, '..', 'corpus');
 export const REPOS = ['express', 'flask', 'cobra', 'hono', 'requests', 'gin'];
 const N_TEST = Number(process.env.N_TEST || 150);
 export const BUDGETS = [1000, 2000, 4000, 8000, 16000];
