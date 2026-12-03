@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// ctx-holder command line. Try it in any git repo, no install needed:
-//   npx -y github:20041540MichaelKelly/ctx-holder context "login fails when the session expires"
+// ctx-holder command line. Run inside any git repo:
+//   node /path/to/ctx-holder/src/cli.mjs context "login fails when the session expires"
 process.removeAllListeners('warning'); // hide node:sqlite's ExperimentalWarning
 
 const REPO = 'https://github.com/20041540MichaelKelly/ctx-holder';
