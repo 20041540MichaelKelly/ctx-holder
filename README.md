@@ -71,12 +71,12 @@ To make Claude reach for it on its own, paste [`CLAUDE.md.snippet`](CLAUDE.md.sn
 ## How it works
 
 1. **Rank files without AI.** BM25F search that splits names like `refreshSession` into words, files changed by similar past commits, recency, and an import graph ranked with PageRank.
-2. **Send outlines first.** Each file is cut down to its signatures, about a fifth of its size.
+2. **Send outlines first.** Each file is cut down to its signatures, usually about a fifth of its size.
 3. **Expand only what matters.** Function bodies that match the task are filled back in, best value per token first, until the budget runs out.
 4. **Drop filler lines.** Inside those bodies, lines that add almost nothing to a gzip stream are removed.
 5. **Don't repeat itself.** Anything already sent in the session becomes a one-line reference.
 
-It takes about 50 ms and costs no tokens to run. Supports JavaScript, TypeScript, Python and Go. History signals switch on once a repo has 20 or more commits.
+It runs in about 0.1 to 0.2 seconds on a small repo and costs no tokens. Supports JavaScript, TypeScript, Python and Go. History signals switch on once a repo has 20 or more commits.
 
 ## Results
 
