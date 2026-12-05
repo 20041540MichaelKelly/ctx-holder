@@ -1,0 +1,103 @@
+// Cost analyzer, model cascade and profiles, with no network and a fake `claude`.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { callCost, priceKey } from '../src/pricing.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const home = mkdtempSync(join(tmpdir(), 'ctxcost-'));
+const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude') };
+
+// --- pricing
+assert.equal(priceKey('claude-opus-5-5-20261001'), 'opus-5-5');
+assert.equal(priceKey('claude-sonnet-5'), 'sonnet-5');
+assert.equal(priceKey('haiku'), 'haiku-5-5');
+const c = callCost('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 });
+assert.equal(c.total, 4 + 20 + 5 + 0.2);
+const h = callCost('haiku', { input_tokens: 50_000, cache_read_input_tokens: 60_000 }); // over 100k: long-context rate
+assert.equal(+h.total.toFixed(4), +((50_000 * 0.5 + 60_000 * 0.05) / 1e6).toFixed(4));
+assert.equal(callCost('claude-opus-5-5', { cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1e6 } }).write, 8);
+
+// --- transcript analysis
+const proj = join(home, 'code', 'app');
+const pdir = join(home, '.claude', 'projects', proj.replace(/[^A-Za-z0-9]/g, '-'));
+mkdirSync(pdir, { recursive: true });
+const u = (w, r, o) => ({ input_tokens: 5, output_tokens: o, cache_creation_input_tokens: w, cache_read_input_tokens: r });
+const lines = [
+  { type: 'user', message: { role: 'user', content: 'fix it' } },
+  // one API call split over two records (same id): must count once
+  { type: 'assistant', message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'looking' }], usage: u(20000, 0, 100) } },
+  { type: 'assistant', message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't1', name: 'Read' }], usage: u(20000, 0, 100) } },
+  { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x'.repeat(40000) }] } },
+  { type: 'assistant', message: { id: 'm2', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'done' }], usage: u(10000, 20000, 300) } },
+  { type: 'assistant', message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }], usage: u(100, 30000, 50) } },
+];
+writeFileSync(join(pdir, 'sess1.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+mkdirSync(join(pdir, 'sess1', 'subagents'), { recursive: true });
+writeFileSync(join(pdir, 'sess1', 'subagents', 'agent-a.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 's1', model: 'claude-haiku-5-5', content: [], usage: u(5000, 1000, 200) } }) + '\n');
+const { analyzeSession, combine, formatReport } = await import('../src/costs.mjs');
+const rep = analyzeSession(join(pdir, 'sess1.jsonl'));
+assert.equal(rep.calls, 4, 'three main calls (deduplicated) + one subagent call');
+const expectOpus = [u(20000, 0, 100), u(10000, 20000, 300), u(100, 30000, 50)].reduce((s, x) => s + callCost('claude-opus-5-5', x).total, 0);
+assert.ok(Math.abs(rep.byModel['opus-5-5'].total - expectOpus) < 1e-9);
+assert.ok(rep.subagentUsd > 0 && rep.byModel['haiku-5-5']);
+assert.ok(rep.repriced.sonnet.total < rep.actual.total && rep.repriced.haiku.total < rep.repriced.sonnet.total);
+const read = rep.toolDrivers.find((d) => d.tool === 'Read');
+assert.equal(read.tokens, 10000);
+assert.ok(Math.abs(read.usd - (10000 / 1e6) * (5 + 0.2 * 1)) < 1e-9, 'written once, re-read by the one later call');
+const txt = formatReport(combine([rep]));
+assert.match(txt, /cache writes/); assert.match(txt, /all on sonnet/);
+const cli = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'cost', '--all', '--days', '3650'], { env, encoding: 'utf8' });
+assert.match(cli.stdout, /1 session\(s\), 4 API calls/, cli.stdout + cli.stderr);
+
+// --- cascade with a fake claude: haiku "fails" (writes a wrong answer), sonnet succeeds
+const repo = join(home, 'repo');
+mkdirSync(repo);
+const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+writeFileSync(join(repo, 'answer.txt'), 'old\n'); g('add', '.'); g('commit', '-qm', 'init');
+writeFileSync(join(repo, 'notes.txt'), 'my uncommitted notes\n'); // untracked: must survive untouched
+const fake = join(home, 'fake-claude.mjs');
+writeFileSync(fake, `#!/usr/bin/env node
+const a = process.argv.slice(2); const model = a[a.indexOf('--model') + 1];
+const fs = require('fs');
+fs.writeFileSync('answer.txt', model === 'haiku' ? 'wrong\\n' : '42\\n');
+fs.writeFileSync('seen-notes.txt', fs.existsSync('notes.txt') ? 'yes' : 'no');
+const prompt = a[a.indexOf('-p') + 1];
+fs.writeFileSync('prompt.txt', prompt);
+console.log(JSON.stringify({ type: 'result', total_cost_usd: model === 'haiku' ? 0.01 : 0.2, num_turns: 3, is_error: false }));
+`.replace('#!/usr/bin/env node', '#!/usr/bin/env node\n'));
+writeFileSync(fake.replace('.mjs', '.cjs'), readFileSync(fake, 'utf8'));
+chmodSync(fake.replace('.mjs', '.cjs'), 0o755);
+const { runCascade } = await import('../src/cascade.mjs');
+const r = runCascade({ task: 'set the answer', verify: 'grep -qx 42 answer.txt', tiers: 'haiku,sonnet,opus', cwd: repo, claudeBin: fake.replace('.mjs', '.cjs') });
+assert.equal(r.ok, true); assert.equal(r.winner, 'sonnet');
+assert.deepEqual(r.attempts.map((a) => [a.tier, a.pass]), [['haiku', false], ['sonnet', true]]);
+assert.ok(Math.abs(r.totalUsd - 0.21) < 1e-9);
+assert.equal(readFileSync(join(repo, 'answer.txt'), 'utf8'), '42\n', 'winning change applied');
+assert.equal(readFileSync(join(repo, 'seen-notes.txt'), 'utf8'), 'yes', 'untracked files were visible to the model');
+assert.match(readFileSync(join(repo, 'prompt.txt'), 'utf8'), /cheaper model already tried/, 'failure passed up');
+assert.equal(readFileSync(join(repo, 'notes.txt'), 'utf8'), 'my uncommitted notes\n');
+assert.equal(execFileSync('git', ['-C', repo, 'worktree', 'list']).toString().trim().split('\n').length, 1, 'scratch copies removed');
+// all tiers fail: working tree untouched
+writeFileSync(join(repo, 'answer.txt'), 'old\n'); execFileSync('rm', ['-f', join(repo, 'seen-notes.txt'), join(repo, 'prompt.txt')]);
+const r2 = runCascade({ task: 'x', verify: 'false', tiers: 'haiku,sonnet', cwd: repo, claudeBin: fake.replace('.mjs', '.cjs') });
+assert.equal(r2.ok, false); assert.equal(readFileSync(join(repo, 'answer.txt'), 'utf8'), 'old\n');
+
+// --- profiles
+const sp = join(home, '.claude', 'settings.json');
+writeFileSync(sp, JSON.stringify({ model: 'opus', theme: 'dark' }));
+const prof = (n) => spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'profile', n], { env, encoding: 'utf8' });
+prof('frugal');
+let s = JSON.parse(readFileSync(sp, 'utf8'));
+assert.deepEqual([s.model, s.advisorModel, s.env.CLAUDE_CODE_SUBAGENT_MODEL, s.theme], ['haiku', 'opus', 'haiku', 'dark']);
+prof('advised');
+s = JSON.parse(readFileSync(sp, 'utf8'));
+assert.deepEqual([s.model, s.advisorModel, s.env], ['sonnet', 'opus', undefined]);
+prof('off');
+s = JSON.parse(readFileSync(sp, 'utf8'));
+assert.deepEqual(s, { model: 'opus', theme: 'dark' }, 'your own settings come back');
+console.log('cost tests passed');

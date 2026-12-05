@@ -72,6 +72,45 @@ node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token
 
 Everything Claude is shown is verbatim source, so edits anchored on it still apply. Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0` or `CTX_HOLDER_SKELETON_TOKENS=0`.
 
+## Make Opus runs cost less
+
+Cutting tokens only goes so far: Opus 5.5 lists at twice Sonnet 5.5's price and 40 times Haiku 5.5's. To get close to the cheaper models' cost, most of the work has to run on a cheaper model, with Opus kept for what needs it. ctx-holder gives you three ways to do that, plus a way to see where your money goes.
+
+**1. See where it goes.** Reads your local Claude Code transcripts, costs no tokens:
+
+```bash
+node /path/to/ctx-holder/src/cli.mjs cost --days 7
+```
+
+It splits the bill into cache writes, cache reads, output and input, shows subagents and the fixed start-up cost of each session, ranks tools by what their results cost (a result is paid once when written and again on every later turn), and reprices the same tokens at Sonnet and Haiku prices.
+
+**2. Cheapest model first, your tests decide.** For a task you can check with a command:
+
+```bash
+node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
+```
+
+It runs Haiku in a scratch copy of your repo, then runs your check. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
+
+**3. A cheaper model that asks Opus.** Claude Code's advisor tool lets a cheaper model consult Opus at hard decisions:
+
+```bash
+node /path/to/ctx-holder/src/cli.mjs profile advised   # Sonnet does the work, Opus advises
+node /path/to/ctx-holder/src/cli.mjs profile frugal    # Haiku does the work, Opus advises, Haiku subagents
+node /path/to/ctx-holder/src/cli.mjs profile off       # back to your own settings
+```
+
+**What the evidence says.** On 31 tasks where the same Claude Code version ran Opus 4.8, Sonnet 5 and Haiku 4.5, with provider-billed costs ([PointFive data](https://github.com/PointFiveLabs/ai-efficiency-benchmark)):
+
+| | Tasks solved | Billed cost |
+| --- | --- | --- |
+| Opus only | 31 of 31 | 100% |
+| Sonnet only | 31 of 31 | 85% |
+| Haiku only | 27 of 31 | 35% |
+| **Haiku, then Sonnet, then Opus, escalating when the task's check failed** | **31 of 31** | **41%** (95% interval 32% to 50%) |
+
+Repriced at today's 5.5 list prices, the cascade comes to about 10% of Opus 5.5. That assumes the 5.5 models use the same tokens and pass as often, which nobody has measured yet. These tasks were mostly easy (every model solved 87% or more), and the check was the benchmark's own judge; a weak test suite lets wrong answers through, so the cascade is only as good as your `--verify` command. Full method and caveats are in the [paper](docs/PAPER.md), section 7.
+
 ## See what you saved (costs no tokens)
 
 Every saving is logged on your machine: for `context_for`, the tokens it sent against the same files read whole; for the read guard, the outline or note against the full file. Three places show the totals, and none of them sends anything to Claude.
@@ -182,6 +221,9 @@ node src/cli.mjs context "<task>" [--budget 4000]   # packed context for the cur
 node src/cli.mjs stats | recent | brief | recall "<query>"
 node src/cli.mjs add decision 8 "We use pnpm, not npm"
 node src/cli.mjs forget 12
+node src/cli.mjs cost [--days 7] [--all] [--json]   # where the money went, and the same tokens at other prices
+node src/cli.mjs run "<task>" --verify "<check>"    # cheapest model first; escalate if the check fails
+node src/cli.mjs profile advised|frugal|off
 node src/cli.mjs savings                            # tokens saved: today, 7 days, all time
 node src/cli.mjs statusline install | uninstall
 node src/cli.mjs doctor                             # checks Node, git and Claude Code
@@ -198,6 +240,8 @@ npm run bench:tune        # ranking table + leave-one-repo-out weights
 npm run bench:pack        # about 5 min
 npm run bench:report      # budgets, ledger, compression, confidence intervals
 npm run bench:readguard   # the read guard table (needs bench:signals first)
+git clone --depth 1 https://github.com/PointFiveLabs/ai-efficiency-benchmark ../aeb
+AEB_DIR=../aeb npm run bench:billed   # model cascade on provider-billed runs
 npm run bench:figures     # redraws docs/figures (needs Python + matplotlib)
 ```
 

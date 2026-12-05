@@ -1,0 +1,188 @@
+{
+  "source": "https://github.com/PointFiveLabs/ai-efficiency-benchmark (baseline_claude_code arm)",
+  "repricingCheck": {
+    "claude-opus-4-8": {
+      "runs": 40,
+      "medianListedOverBilled": 0.993,
+      "p25": 0.991,
+      "p75": 0.995
+    },
+    "claude-sonnet-5": {
+      "runs": 246,
+      "medianListedOverBilled": 0.99,
+      "p25": 0.988,
+      "p75": 0.993
+    },
+    "claude-haiku-4-5": {
+      "runs": 456,
+      "medianListedOverBilled": 0.974,
+      "p25": 0.965,
+      "p75": 0.984
+    }
+  },
+  "allThree": {
+    "groups": 31,
+    "tasks": 31,
+    "models": {
+      "claude-opus-4-8": {
+        "success": 31,
+        "billedUsd": 3.676,
+        "at55Usd": 2.288,
+        "medianTurns": 3,
+        "medianCacheRead": 52619,
+        "medianOutput": 652
+      },
+      "claude-sonnet-5": {
+        "success": 31,
+        "billedUsd": 3.114,
+        "at55Usd": 1.671,
+        "medianTurns": 3,
+        "medianCacheRead": 87343,
+        "medianOutput": 468
+      },
+      "claude-haiku-4-5": {
+        "success": 27,
+        "billedUsd": 1.284,
+        "at55Usd": 0.121,
+        "medianTurns": 6,
+        "medianCacheRead": 97323,
+        "medianOutput": 1042
+      }
+    },
+    "cascades": {
+      "haiku>sonnet>opus": {
+        "success": 31,
+        "stopAt": {
+          "claude-haiku-4-5": 27,
+          "claude-sonnet-5": 4
+        },
+        "billedUsd": 1.497,
+        "billedShareOfRef": 0.407,
+        "billedCI": [
+          0.324,
+          0.504
+        ],
+        "at55Usd": 0.239,
+        "at55ShareOfRef": 0.104,
+        "at55CI": [
+          0.062,
+          0.164
+        ]
+      },
+      "haiku>opus": {
+        "success": 31,
+        "stopAt": {
+          "claude-haiku-4-5": 27,
+          "claude-opus-4-8": 4
+        },
+        "billedUsd": 1.599,
+        "billedShareOfRef": 0.435,
+        "billedCI": [
+          0.336,
+          0.555
+        ],
+        "at55Usd": 0.337,
+        "at55ShareOfRef": 0.147,
+        "at55CI": [
+          0.07,
+          0.256
+        ]
+      },
+      "sonnet>opus": {
+        "success": 31,
+        "stopAt": {
+          "claude-sonnet-5": 31
+        },
+        "billedUsd": 3.114,
+        "billedShareOfRef": 0.847,
+        "billedCI": [
+          0.644,
+          1.154
+        ],
+        "at55Usd": 1.671,
+        "at55ShareOfRef": 0.73,
+        "at55CI": [
+          0.56,
+          1.009
+        ]
+      }
+    }
+  },
+  "haikuSonnet": {
+    "groups": 221,
+    "tasks": 105,
+    "models": {
+      "claude-sonnet-5": {
+        "success": 216,
+        "billedUsd": 18.326,
+        "at55Usd": 9.659,
+        "medianTurns": 3,
+        "medianCacheRead": 87202,
+        "medianOutput": 272
+      },
+      "claude-haiku-4-5": {
+        "success": 205,
+        "billedUsd": 8.01,
+        "at55Usd": 0.68,
+        "medianTurns": 3,
+        "medianCacheRead": 62782,
+        "medianOutput": 535
+      }
+    },
+    "cascades": {
+      "haiku>sonnet": {
+        "success": 218,
+        "stopAt": {
+          "claude-haiku-4-5": 205,
+          "claude-sonnet-5": 13
+        },
+        "billedUsd": 9.363,
+        "billedShareOfRef": 0.511,
+        "billedCI": [
+          0.433,
+          0.602
+        ],
+        "at55Usd": 1.392,
+        "at55ShareOfRef": 0.144,
+        "at55CI": [
+          0.098,
+          0.205
+        ]
+      }
+    }
+  },
+  "opusCostShares": {
+    "billedPrices": {
+      "input": 0.13,
+      "output": 0.183,
+      "write": 0.372,
+      "read": 0.315
+    },
+    "at55": {
+      "input": 0.155,
+      "output": 0.217,
+      "write": 0.442,
+      "read": 0.187
+    }
+  },
+  "effort": {
+    "claude-opus-4-8": {
+      "pairs": 8,
+      "lowOverHighBilled": 0.877,
+      "successLow": 8,
+      "successHigh": 8
+    },
+    "claude-sonnet-5": {
+      "pairs": 20,
+      "lowOverHighBilled": 0.835,
+      "successLow": 20,
+      "successHigh": 20
+    },
+    "claude-haiku-4-5": {
+      "pairs": 152,
+      "lowOverHighBilled": 0.9,
+      "successLow": 144,
+      "successHigh": 144
+    }
+  }
+}

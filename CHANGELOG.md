@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (2026-12-05)
+
+- `ctx-holder cost`: where your Claude Code money went, from local transcripts (cache writes, reads, output, input, subagents, start-up prefix, tools ranked by real cost), and the same tokens repriced at Sonnet and Haiku.
+- `ctx-holder run "<task>" --verify "<check>"`: cheapest model first in a scratch worktree, escalating to the next model only when your check fails; tiers can name an Opus advisor and a dollar cap.
+- `ctx-holder profile advised|frugal|off`: Sonnet or Haiku does the work and consults Opus through Claude Code's advisor; restores your own settings.
+- `bench/billed.mjs`: cascade evaluation on provider-billed runs released by PointFive. Haiku → Sonnet → Opus solved all 31 tasks Opus solved, for 41% of Opus's bill.
+- Paper section 7: routing, the advisor tool, and the billed evaluation.
+
 ## 0.5.0 (2026-12-05)
 
 - Read guard: the first full read of a large source file returns a skeleton with real line numbers and the bodies that match your request; an unchanged re-read returns a one-line note. Benchmark: `npm run bench:readguard`.

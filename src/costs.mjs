@@ -1,0 +1,157 @@
+// Where a Claude Code session's money goes, from its own transcript. No AI, nothing sent anywhere.
+// Transcripts: ~/.claude/projects/<project>/<session>.jsonl, subagents in <session>/subagents/*.jsonl.
+// Each assistant record carries message.usage; one API call can be split over several records
+// (one per content block) that repeat the same usage, so calls are deduplicated by message id.
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { homedir } from 'node:os';
+import { callCost, priceKey } from './pricing.mjs';
+
+export const projectsDir = () => process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, 'projects') : join(homedir(), '.claude', 'projects');
+
+/** Claude Code's folder name for a project path: every non-alphanumeric character becomes '-'. */
+export const encodeProject = (dir) => dir.replace(/[^A-Za-z0-9]/g, '-');
+
+function readJsonl(file) {
+  const out = [];
+  let text; try { text = readFileSync(file, 'utf8'); } catch { return out; }
+  for (const line of text.split('\n')) { if (!line) continue; try { out.push(JSON.parse(line)); } catch { /* partial line */ } }
+  return out;
+}
+
+const chars = (c) => typeof c === 'string' ? c.length : Array.isArray(c) ? c.reduce((s, b) => s + (b.text ? b.text.length : b.content ? chars(b.content) : 0), 0) : 0;
+
+/**
+ * Parse one transcript into API calls and tool results, in order.
+ * calls: [{id, model, usage, ts}]  tools: [{afterCall, tool, tokens}] (tokens ≈ chars / 4)
+ */
+export function parseTranscript(file) {
+  const calls = [], tools = [], seen = new Set(), toolName = new Map();
+  for (const rec of readJsonl(file)) {
+    const m = rec.message;
+    if (rec.type === 'assistant' && m?.usage) {
+      for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === 'tool_use') toolName.set(b.id, b.name);
+      const id = m.id || rec.requestId || rec.uuid;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (m.model === '<synthetic>') continue;
+      calls.push({ id, model: m.model, usage: m.usage, ts: rec.timestamp });
+    } else if (rec.type === 'user' && Array.isArray(m?.content)) {
+      for (const b of m.content) if (b.type === 'tool_result') {
+        tools.push({ afterCall: calls.length - 1, tool: toolName.get(b.tool_use_id) || '?', tokens: Math.ceil(chars(b.content) / 4) });
+      }
+    }
+  }
+  return { calls, tools };
+}
+
+/** All transcripts of a session: the main file plus its subagents. */
+export function sessionFiles(mainFile) {
+  const files = [{ file: mainFile, sub: false }];
+  const dir = join(mainFile.replace(/\.jsonl$/, ''), 'subagents');
+  const walk = (d) => { if (!existsSync(d)) return; for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (f.endsWith('.jsonl')) files.push({ file: p, sub: true }); } };
+  walk(dir);
+  return files;
+}
+
+const add = (a, b) => { for (const k of ['total', 'input', 'output', 'write', 'read']) a[k] = (a[k] || 0) + (b?.[k] || 0); return a; };
+
+/**
+ * Cost report for one session.
+ * whatIf: model names to reprice every call at (same tokens, different prices).
+ */
+export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) {
+  const actual = {}, byModel = {}, repriced = Object.fromEntries(whatIf.map((m) => [m, {}]));
+  let calls = 0, unknown = 0, subCost = 0, firstWrite = 0;
+  const drivers = new Map(); // tool -> {tokens, usd}
+  for (const { file, sub } of sessionFiles(mainFile)) {
+    const { calls: cs, tools } = parseTranscript(file);
+    cs.forEach((c, i) => {
+      const k = callCost(c.model, c.usage);
+      if (!k) { unknown++; return; }
+      calls++;
+      add(actual, k);
+      add(byModel[priceKey(c.model)] ??= {}, k);
+      if (sub) subCost += k.total;
+      if (!sub && i === 0) firstWrite = k.write;
+      for (const m of whatIf) add(repriced[m], callCost(m, c.usage));
+    });
+    // A tool result is written to the cache once, then re-read by every later call until the
+    // context is compacted (seen as the cached prefix shrinking by half or more).
+    for (const t of tools) {
+      const at = t.afterCall + 1;
+      if (at >= cs.length) continue;
+      const c = cs[at];
+      const p = callCost(c.model, { cache_creation_input_tokens: 1e6 }), r = callCost(c.model, { cache_read_input_tokens: 1e6 });
+      if (!p || !r) continue;
+      let later = 0;
+      for (let j = at + 1; j < cs.length; j++) {
+        const prev = cs[j - 1].usage.cache_read_input_tokens || 0, now = cs[j].usage.cache_read_input_tokens || 0;
+        if (prev > 20_000 && now < prev / 2) break;
+        later++;
+      }
+      const usd = (t.tokens / 1e6) * (p.total + r.total * later);
+      const d = drivers.get(t.tool) || { tool: t.tool, results: 0, tokens: 0, usd: 0 };
+      d.results++; d.tokens += t.tokens; d.usd += usd;
+      drivers.set(t.tool, d);
+    }
+  }
+  return {
+    session: basename(mainFile, '.jsonl'), file: mainFile, calls, unknownCalls: unknown,
+    actual, byModel, repriced, subagentUsd: subCost, firstCallWriteUsd: firstWrite,
+    toolDrivers: [...drivers.values()].sort((a, b) => b.usd - a.usd),
+  };
+}
+
+/** Sessions of one project (default: all projects), newest first. */
+export function listSessions({ project = null, sinceMs = 0, limit = Infinity } = {}) {
+  const root = projectsDir();
+  if (!existsSync(root)) return [];
+  const dirs = project ? [join(root, encodeProject(project))] : readdirSync(root).map((d) => join(root, d));
+  const out = [];
+  for (const d of dirs) {
+    if (!existsSync(d) || !statSync(d).isDirectory()) continue;
+    for (const f of readdirSync(d)) {
+      if (!f.endsWith('.jsonl')) continue;
+      const p = join(d, f), m = statSync(p).mtimeMs;
+      if (m >= sinceMs) out.push({ file: p, mtime: m });
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime).slice(0, limit).map((x) => x.file);
+}
+
+/** Sum several session reports. */
+export function combine(reports) {
+  const t = { sessions: reports.length, calls: 0, actual: {}, byModel: {}, repriced: {}, subagentUsd: 0, firstCallWriteUsd: 0, toolDrivers: new Map() };
+  for (const r of reports) {
+    t.calls += r.calls; add(t.actual, r.actual); t.subagentUsd += r.subagentUsd; t.firstCallWriteUsd += r.firstCallWriteUsd;
+    for (const [m, v] of Object.entries(r.byModel)) add(t.byModel[m] ??= {}, v);
+    for (const [m, v] of Object.entries(r.repriced)) add(t.repriced[m] ??= {}, v);
+    for (const d of r.toolDrivers) { const x = t.toolDrivers.get(d.tool) || { tool: d.tool, results: 0, tokens: 0, usd: 0 }; x.results += d.results; x.tokens += d.tokens; x.usd += d.usd; t.toolDrivers.set(d.tool, x); }
+  }
+  t.toolDrivers = [...t.toolDrivers.values()].sort((a, b) => b.usd - a.usd);
+  return t;
+}
+
+const $ = (x) => (x >= 100 ? `$${x.toFixed(0)}` : x >= 1 ? `$${x.toFixed(2)}` : `$${x.toFixed(3)}`);
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '-');
+
+/** Plain-text report for the terminal. */
+export function formatReport(t, { title = 'Claude Code spend' } = {}) {
+  const A = t.actual.total || 0;
+  const lines = [`${title}: ${t.sessions} session(s), ${t.calls} API calls, ${$(A)} at list prices`, ''];
+  lines.push('Where it went:');
+  for (const [k, label] of [['write', 'cache writes (new context: tool results, files, your messages)'], ['read', 'cache reads (context re-read every turn)'], ['output', 'output (Claude writing and thinking)'], ['input', 'uncached input']])
+    lines.push(`  ${pct(t.actual[k] || 0, A).padStart(4)}  ${$(t.actual[k] || 0).padStart(8)}  ${label}`);
+  if (t.subagentUsd) lines.push(`  of which subagents: ${$(t.subagentUsd)} (${pct(t.subagentUsd, A)})`);
+  if (t.firstCallWriteUsd) lines.push(`  fixed start-up prefix (first call of each session): ${$(t.firstCallWriteUsd)} (${pct(t.firstCallWriteUsd, A)})`);
+  lines.push('', 'By model:');
+  for (const [m, v] of Object.entries(t.byModel).sort((a, b) => b[1].total - a[1].total)) lines.push(`  ${m.padEnd(11)} ${$(v.total).padStart(8)}  ${pct(v.total, A)}`);
+  lines.push('', 'Same tokens at other prices (an upper bound on savings: cheaper models may take more turns):');
+  for (const [m, v] of Object.entries(t.repriced)) lines.push(`  all on ${m.padEnd(7)} ${$(v.total).padStart(8)}  (${pct(v.total, A)} of actual)`);
+  if (t.toolDrivers.length) {
+    lines.push('', 'Tool results by what they cost (written once, then re-read every later turn):');
+    for (const d of t.toolDrivers.slice(0, 6)) lines.push(`  ${d.tool.padEnd(14)} ${$(d.usd).padStart(8)}  ${pct(d.usd, A).padStart(4)}  ${d.results} results, ~${Math.round(d.tokens / 1000)}k tokens`);
+  }
+  return lines.join('\n');
+}

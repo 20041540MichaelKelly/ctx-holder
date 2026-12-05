@@ -20,6 +20,14 @@ const HELP = `ctx-holder: spend fewer tokens in Claude Code
 Context (no AI involved):
   ctx-holder context "<task>" [--budget 4000]   most relevant code for a task, packed into a token budget
 
+Cost (reads your transcripts locally; costs no tokens):
+  ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
+                                     where your Claude Code money went, and the same tokens at Sonnet/Haiku prices
+  ctx-holder run "<task>" --verify "<check>" [--tiers haiku,sonnet,opus] [--budget-per-tier 2]
+                                     try the cheapest model first in a scratch copy; escalate only if the check fails
+  ctx-holder profile advised|frugal|off [--dry-run]
+                                     advised: Sonnet + Opus advisor · frugal: Haiku + Opus advisor, Haiku subagents
+
 Savings (read locally; showing them costs no tokens):
   ctx-holder savings                 tokens saved by context_for: today, last 7 days, all time
   ctx-holder statusline install      show savings in the Claude Code status bar (keeps any status line you have)
@@ -67,6 +75,44 @@ async function main() {
       console.log('\nBaseline: the same files read whole. Tokens are estimated as characters / 4.' +
         (process.env.CTX_HOLDER_USD_PER_MTOK ? '' : '\nSet CTX_HOLDER_USD_PER_MTOK (your input price per million tokens) to see dollars.'));
       s.close();
+      return;
+    }
+    case 'cost': {
+      const { listSessions, analyzeSession, combine, formatReport, projectsDir } = await import('./costs.mjs');
+      const { execFileSync } = await import('node:child_process');
+      let project = null;
+      if (!argv.includes('--all')) { try { project = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { project = process.cwd(); } }
+      const sid = flag('--session', null);
+      const days = Number(flag('--days', 7));
+      let files = listSessions({ project, sinceMs: Date.now() - days * 864e5 });
+      if (sid) files = listSessions({ project: null }).filter((f) => f.includes(sid));
+      if (!files.length) { console.log(`No Claude Code sessions found${project ? ` for ${project}` : ''} in the last ${days} days (looked in ${projectsDir()}). Try --all or --days 30.`); return; }
+      const t = combine(files.map((f) => analyzeSession(f)));
+      if (argv.includes('--json')) { console.log(JSON.stringify(t, null, 2)); return; }
+      console.log(formatReport(t, { title: sid ? `Session ${sid}` : project ? `Last ${days} days in ${project}` : `Last ${days} days, all projects` }));
+      console.log('\nList prices, checked 2026-12-05; subscription plans bill differently. Ways to cut it: ctx-holder profile advised | ctx-holder run --verify');
+      return;
+    }
+    case 'run': {
+      const { runCascade } = await import('./cascade.mjs');
+      const dd = argv.indexOf('--');
+      const extraArgs = dd >= 0 ? argv.slice(dd + 1) : [];
+      const own = dd >= 0 ? argv.slice(0, dd) : argv;
+      const fl = (n, d) => { const i = own.indexOf(n); return i >= 0 ? own[i + 1] : d; };
+      const task = own.slice(1).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--')).join(' ');
+      const r = runCascade({ task, verify: fl('--verify'), tiers: fl('--tiers', 'haiku,sonnet,opus'), budgetPerTier: fl('--budget-per-tier', null),
+        extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), log: (m) => console.error(m) });
+      if (r.dryRun) { console.log(`Would try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree (${r.untracked} untracked files copied in).`); return; }
+      const spent = `$${r.totalUsd.toFixed(3)} over ${r.attempts.length} attempt(s)`;
+      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.emptyChange ? 'The check passed with no changes needed.' : r.applied ? 'The change is now in your working tree (review it with git diff).' : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
+      else { console.log(`No tier passed the check. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
+      return;
+    }
+    case 'profile': {
+      const { setProfile } = await import('../scripts/profile.mjs');
+      const name = argv[1];
+      if (!name) { console.log('usage: ctx-holder profile advised|frugal|off [--dry-run]'); return; }
+      setProfile(name, { dry: argv.includes('--dry-run') });
       return;
     }
     case 'statusline': {

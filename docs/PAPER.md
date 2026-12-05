@@ -1,10 +1,10 @@
 # Frugal Context: Classical Retrieval and Compression for Token-Efficient Coding Agents
 
-Michael Kelly · December 2026 (revised 5 December 2026: read guard, cost model, faster index) · Implementation: this repository (`src/frugal/`, `src/readguard.mjs`, `bench/`)
+Michael Kelly · December 2026 (revised 5 December 2026: read guard, cost model, faster index, model cascade) · Implementation: this repository (`src/frugal/`, `src/readguard.mjs`, `bench/`)
 
 ## Abstract
 
-Coding agents spend most of their input tokens on code they do not need. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. Because a retrieval tool only helps when the agent calls it, we also add a read guard that needs no cooperation from the agent: a Claude Code hook that replaces the first full read of a large file with a query-conditioned skeleton and an unchanged re-read with a one-line note. Opening every file those 900 commits changed, it cut the affected reads to 52% of their tokens including follow-up reads of hidden code, and all file reads to 69%, at the price of 0.8 extra tool calls per affected file. Since most of an agent's bill is cached context re-read each turn, we give a cost model that shows when that trade pays. The implementation is about 1,300 lines of dependency-free JavaScript, shipped as a Claude Code plugin.
+Coding agents spend most of their input tokens on code they do not need, and much of their budget on a bigger model than the step requires. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. Because a retrieval tool only helps when the agent calls it, we also add a read guard that needs no cooperation from the agent: a Claude Code hook that replaces the first full read of a large file with a query-conditioned skeleton and an unchanged re-read with a one-line note. Opening every file those 900 commits changed, it cut the affected reads to 52% of their tokens including follow-up reads of hidden code, and all file reads to 69%, at the price of 0.8 extra tool calls per affected file. Since most of an agent's bill is cached context re-read each turn, we give a cost model that shows when that trade pays. Token cuts alone cannot make an Opus run as cheap as a smaller model's, so we add a model cascade judged by the project's own tests. On provider-billed Claude Code runs released by Weinberger and Hozez, a Haiku-then-Sonnet-then-Opus cascade solved all 31 tasks that Opus solved, for 41% of Opus's bill. The implementation is about 1,700 lines of dependency-free JavaScript, shipped as a Claude Code plugin.
 
 ## 1 Introduction
 
@@ -22,6 +22,7 @@ Contributions:
 4. **An open implementation** inside ctx-holder, a zero-dependency MCP server for the Claude Code CLI, with ablations for each component.
 5. **A read guard** (added in this revision) that applies skeletons and deduplication to the agent's own file reads through a hook, so savings no longer depend on the agent choosing to call a retrieval tool.
 6. **A billed-cost model** for context reduction under prompt caching, with the break-even context size at which an extra tool call cancels the tokens saved.
+7. **A test-judged model cascade and a transcript cost analyser** (Section 7), evaluated on released provider-billed runs.
 
 ## 2 Related work
 
@@ -299,13 +300,53 @@ Below these prefix sizes the guard lowers the bill, above them it raises it. On 
 
 **Relation to neural compressors.** Frugal Context does not compete with LLMLingua or LongCodeZip so much as precede them. It decides which code enters the prompt at zero model cost. A neural compressor could still run on the result, now over a smaller and more relevant input.
 
-## 7 Conclusion and future work
+## 7 Beyond tokens: making an Opus run cost what a cheaper model's does
+
+Sections 3 to 6 cut the tokens a model reads. That cannot close the gap between models on its own. At list prices Opus 5.5 costs $4 per million input tokens and $20 per million output, Sonnet 5.5 $2 and $10, and Haiku 5.5 $0.10 and $0.50 for prompts up to 100,000 tokens ([Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en)). Matching Sonnet means halving an Opus bill; matching Haiku means cutting it by 97.5%. No context reduction in Section 5 comes close. The remaining lever is which model does the work.
+
+### 7.1 Prior work on routing
+
+Routing and cascades are the classic answers. FrugalGPT calls models from cheapest to dearest and stops when a learned scorer accepts an answer; it reports matching the best individual model with up to 98% cost reduction ([Chen et al., 2023](https://arxiv.org/abs/2305.05176)). RouteLLM trains a router on preference data to choose between a strong and a weak model per query, cutting costs by over 2 times without sacrificing response quality on public benchmarks ([Ong et al., 2025](https://arxiv.org/abs/2406.18665v4)). Anthropic's advisor tool takes a third route: a cheaper executor consults a stronger advisor mid-task, with each billed at its own rates. Anthropic reports that Sonnet with an Opus advisor scored 2.7 points higher than Sonnet alone on SWE-bench Multilingual while cutting cost per agentic task by 11.9%, and that Haiku with an Opus advisor scored 41.2% on BrowseComp against 19.7% for Haiku alone ([Anthropic, 2026](https://claude.com/resources/articles/the-advisor-strategy)). Claude Code exposes it as the `advisorModel` setting ([Claude Code docs](https://code.claude.com/docs/en/settings-reference)).
+
+Coding has something most routing tasks lack: a cheap, model-free judge. A test suite, a build or a type checker decides whether a change works. That makes the FrugalGPT cascade practical with no learned scorer at all, in keeping with the rest of this paper.
+
+### 7.2 Three tools
+
+- **`ctx-holder cost`** reads Claude Code's local transcripts and prices every API call from its own usage record. It splits the bill into cache writes, cache reads, output and uncached input, separates subagents and each session's first call, and reprices the same tokens at other models' prices. It also charges each tool result for what it really costs: one cache write, plus a cache read on every later call until compaction.
+- **`ctx-holder run --verify`** is a FrugalGPT cascade with the user's own check as the judge. Each tier runs headless Claude Code (`claude -p`) in a throwaway git worktree made from a snapshot of the working tree, uncommitted and untracked files included. The check then runs in that worktree. The first passing tier's diff is applied to the user's tree with a three-way merge; a failing tier passes the last 40 lines of the check's output to the next. A tier can name an advisor (`sonnet+opus`), and each tier can be capped in dollars.
+- **`ctx-holder profile`** writes `model`, `advisorModel` and `CLAUDE_CODE_SUBAGENT_MODEL` for the interactive case, keeping the user's own values for `profile off`.
+
+### 7.3 Evaluation on provider-billed runs
+
+We did not run Claude here; we re-analyse released data. Weinberger and Hozez published every run of their study, with provider-billed cost, token usage, turns and a deterministic success judge per task ([PointFive, 2026](https://github.com/PointFiveLabs/ai-efficiency-benchmark)). We use only its baseline arm: plain Claude Code 2.1.201 at high effort. On 31 task instances, all three models ran the same task. On 221 instances (105 distinct tasks), Haiku 4.5 and Sonnet 5 both ran. We first checked that repricing each run's token counts at its model's list price, with five-minute cache writes, reproduces the bill. The median ratio was 0.993 for Opus 4.8, 0.990 for Sonnet 5 and 0.974 for Haiku 4.5. A cascade's cost is the sum of the billed cost of every tier it runs until one succeeds. Intervals are 95% bootstrap intervals clustered by task.
+
+| Same 31 tasks | Solved | Billed cost | Share of Opus | Median turns |
+| --- | --- | --- | --- | --- |
+| Opus 4.8 | 31 | $3.68 | 100% | 3 |
+| Sonnet 5 | 31 | $3.11 | 85% | 3 |
+| Haiku 4.5 | 27 | $1.28 | 35% | 6 |
+| Cascade Haiku, Sonnet, Opus | 31 | $1.50 | 41% (32% to 50%) | |
+| Cascade Haiku, Opus | 31 | $1.60 | 44% (34% to 56%) | |
+
+The three-tier cascade solved every task Opus solved for 41% of Opus's bill, close to Haiku alone. Haiku finished 27 tasks and Sonnet the other 4; Opus was never needed. On the larger set of 221 instances, escalating from Haiku to Sonnet solved 218, against 216 for Sonnet alone and 205 for Haiku alone, at 51% of Sonnet's bill (43% to 60%).
+
+Two findings temper the price list. First, Opus 4.8 cost only 18% more than Sonnet 5 on the same tasks, although its list price is 67% higher, because it read less cached context per task (median 52,619 tokens against 87,343). Second, lowering effort saved less than switching model. Low effort cost 88% of high effort for Opus (8 pairs), 84% for Sonnet (20) and 90% for Haiku (152), with equal success in every pair set.
+
+For Opus, cache writes were the largest share of the bill: 37% at the billed prices and 44% at Opus 5.5 prices, against 32% and 19% for cache reads, 18% and 22% for output, and 13% and 15% for uncached input. Writes are new context entering the conversation, which is what Sections 3 to 5 reduce.
+
+**Repriced at 5.5 prices.** If Opus 5.5, Sonnet 5.5 and Haiku 5.5 used the same tokens and succeeded as often as their predecessors, the three-tier cascade would cost 10.4% of Opus 5.5 (6.2% to 16.4%), and Haiku-then-Sonnet would cost 14.4% of Sonnet 5.5 (9.8% to 20.5%). This is a what-if, not a measurement: newer models behave differently, and Haiku 5.5's price fell further than its predecessors' did.
+
+### 7.4 Limits
+
+The tasks were short and mostly easy. Every model solved at least 87% of the 31, so a cascade rarely had to pay for a failed cheap attempt. On hard tasks a cheap model fails more often, and each failure costs its full run before the escalation. The judge here was the benchmark's own, which is exact; a real test suite can pass a wrong change, and the cascade then stops at a wrong answer. The cascade suits tasks with a trustworthy check. For open-ended work the advisor pattern is the better fit, and its published numbers are Anthropic's own. Thirty-one shared tasks is a small sample, as the width of the intervals shows. We did not run `ctx-holder run` against the paid API, because the session that built it had no Claude Code sign-in; its tests use a stand-in for `claude`.
+
+## 8 Conclusion and future work
 
 Classical methods go a long way. Identifier-aware BM25F, similar past commits, an import graph, skeletons and a ratio-greedy knapsack, all running in about 50 ms per benchmark task with no model, put the code a change needs into context with roughly a quarter of the tokens of whole-file retrieval. At a fixed budget they cover far more of it. Each component is old; what is new is combining them under a hard token budget and measuring the result in tokens. Applied to the agent's own file reads through a hook, the same skeletons need no cooperation from the agent and cut those reads by about a third. Whether that lowers the bill depends on cache pricing and on the extra turns it causes, and the cost model in Section 6 says where the line falls; a billed end-to-end test is the next step.
 
 Future work, in order of expected value:
 
-1. **End-to-end billed cost and success.** Run Claude Code with and without ctx-holder on real issues and measure task success, billed cost and turns, following the paired, provider-billed protocol of Weinberger and Hozez.
+1. **End-to-end billed cost and success.** Run Claude Code with and without ctx-holder, and the cascade against Opus alone, on real issues and measure task success, billed cost and turns, following the paired, provider-billed protocol of Weinberger and Hozez.
 2. **A context-aware guard.** The break-even table depends on the prefix size, which a hook can estimate from the transcript. The guard could relax its threshold as the context grows.
 3. **Pseudo-relevance feedback.** Expand vague queries with terms from the top-ranked files (RM3-style), still model-free, to narrow the gap between commit messages and real issue text.
 4. **Symbol-level ranking.** Rank and pack individual definitions across files, not only bodies within chosen files.
@@ -346,4 +387,9 @@ Future work, in order of expected value:
 30. Serena. [Semantic code retrieval and editing toolkit for coding agents](https://github.com/dsyme/serena). GitHub repository.
 31. wmedia (2026). [Claude Code keeps rereading the same file: cut the repeated tokens](https://wmedia.es/en/tips/claude-code-rereading-same-file-tokens). Claude Code Hub tip #271.
 32. Claude Code hooks: `updatedToolOutput` for all tools, as summarised in [Scripps AI enablement guide: hooks](https://scripps-ai-enablement.github.io/sci-ai-enabler/guide/advanced/hooks.html), citing the Claude Code changelog (May 2026).
-33. Anthropic. [Pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en) (cache-read multipliers by model). Documentation, accessed 5 December 2026.
+33. Anthropic. [Pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en) (model prices and cache-read multipliers). Documentation, accessed 5 December 2026.
+34. Chen, L., Zaharia, M. and Zou, J. (2023). [FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance](https://arxiv.org/abs/2305.05176). arXiv:2305.05176.
+35. Ong, I., Almahairi, A., Wu, V., et al. (2025). [RouteLLM: Learning to Route LLMs with Preference Data](https://arxiv.org/abs/2406.18665v4). ICLR.
+36. Anthropic (2026). [The advisor strategy: Give agents an intelligence boost](https://claude.com/resources/articles/the-advisor-strategy). Article.
+37. Claude Code documentation. [Settings reference](https://code.claude.com/docs/en/settings-reference) (`advisorModel`, `effortLevel`, `promptCacheTtl`).
+38. PointFive (2026). [AI Efficiency Benchmark: runs, ledgers and costs](https://github.com/PointFiveLabs/ai-efficiency-benchmark). Dataset, CC BY 4.0.
