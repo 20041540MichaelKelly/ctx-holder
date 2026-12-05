@@ -1,14 +1,22 @@
 {
   "name": "ctx-holder",
-  "owner": { "name": "Michael Kelly", "url": "https://github.com/20041540MichaelKelly" },
+  "owner": {
+    "name": "Michael Kelly",
+    "url": "https://github.com/20041540MichaelKelly"
+  },
   "description": "ctx-holder: spend fewer tokens in Claude Code with model-free context selection and long-term project memory.",
   "plugins": [
     {
       "name": "ctx-holder",
       "source": "./",
-      "description": "Ranked project memory, file summaries, and context_for: the most relevant code packed into a token budget with no AI involved.",
+      "description": "Spend fewer tokens in Claude Code with no AI involved: large files read as outlines, unchanged re-reads skipped, context_for packs the relevant code into a budget, plus project memory.",
       "category": "productivity",
-      "tags": ["memory", "context", "tokens", "mcp"]
+      "tags": [
+        "memory",
+        "context",
+        "tokens",
+        "mcp"
+      ]
     }
   ]
 }
