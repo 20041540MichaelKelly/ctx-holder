@@ -76,6 +76,10 @@ Everything Claude is shown is verbatim source, so edits anchored on it still app
 
 Cutting tokens only goes so far: Opus 5.5 lists at twice Sonnet 5.5's price and 40 times Haiku 5.5's. To get close to the cheaper models' cost, most of the work has to run on a cheaper model, with Opus kept for what needs it. ctx-holder gives you three ways to do that, plus a way to see where your money goes.
 
+[![Watch the 82-second demo](docs/cost-demo-poster.jpg)](docs/cost-demo.mp4)
+
+[Watch the 82-second demo](docs/cost-demo.mp4). The cost report is from a real billed Opus run; the `run` scene uses a stand-in for `claude` to show the flow.
+
 **1. See where it goes.** Reads your local Claude Code transcripts, costs no tokens:
 
 ```bash

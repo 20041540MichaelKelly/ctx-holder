@@ -53,7 +53,8 @@ export function skeletonView(path, text, task, { keepRatio = 0.5 } = {}) {
       if (c >= 0 && !open.has(c)) {
         let j = i; while (j + 1 < u.lines.length && u.owner[j + 1] === c) j++;
         const n = j - i + 1;
-        out.push(`${i + 1}-${j + 1}\t⋯ ${n} lines of ${u.chunks[c].name} hidden (Read offset=${i + 1} limit=${n})`);
+        const what = /^lines \d/.test(u.chunks[c].name) ? '' : ` of ${u.chunks[c].name}`;
+        out.push(`${i + 1}-${j + 1}\t⋯ ${n} lines${what} hidden (Read offset=${i + 1} limit=${n})`);
         i = j + 1;
       } else { out.push(...numbered([u.lines[i]], i)); i++; }
     }

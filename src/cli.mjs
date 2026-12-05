@@ -116,7 +116,7 @@ async function main() {
       if (r.dryRun) { console.log(`Would try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree (${r.untracked} untracked files copied in).`); return; }
       if (r.stopped) { console.log(r.message); process.exitCode = 2; return; }
       const spent = `$${r.totalUsd.toFixed(3)} over ${r.attempts.length} attempt(s)`;
-      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.applied ? `Changed ${r.files.length} file(s) in your working tree; review with git diff.` : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
+      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.applied ? `Changed ${r.files.length} file(s) in your working tree; review with git diff HEAD (the change is staged).` : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
       else { console.log(`No tier passed. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
       return;
     }
