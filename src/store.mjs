@@ -90,6 +90,14 @@ export class Store {
         baseline INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS savings_project_ts ON savings (project, ts);
+      CREATE TABLE IF NOT EXISTS cascade_runs (
+        id INTEGER PRIMARY KEY,
+        project TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        tier TEXT NOT NULL,
+        pass INTEGER NOT NULL,
+        cost REAL NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS read_state (
         session TEXT NOT NULL,
         path TEXT NOT NULL,
@@ -249,6 +257,16 @@ export class Store {
   recordSaving({ used, baseline, ts = Date.now(), kind = 'context', session = null }) {
     this.db.prepare('INSERT INTO savings (project, session, ts, used, baseline, kind) VALUES (?, ?, ?, ?, ?, ?)')
       .run(this.project, session, ts, Math.round(used), Math.round(Math.max(baseline, used)), kind);
+  }
+
+  // ---------- model cascade outcomes (ctx-holder run) ----------
+  recordCascade(attempts) {
+    const st = this.db.prepare('INSERT INTO cascade_runs (project, ts, tier, pass, cost) VALUES (?, ?, ?, ?, ?)');
+    for (const a of attempts) st.run(this.project, Date.now(), a.tier, a.pass ? 1 : 0, a.costUsd || 0);
+  }
+  cascadeHistory(limit = 200) {
+    return this.db.prepare('SELECT tier, pass, cost FROM cascade_runs WHERE project = ? ORDER BY id DESC LIMIT ?')
+      .all(this.project, limit).map((r) => ({ tier: r.tier, pass: !!r.pass, costUsd: r.cost }));
   }
 
   // ---------- per-session read state (read guard) ----------

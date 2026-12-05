@@ -24,7 +24,9 @@ Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
                                      where your Claude Code money went, and the same tokens at Sonnet/Haiku prices
   ctx-holder run "<task>" --verify "<check>" [--tiers haiku,sonnet,opus] [--budget-per-tier 2]
-                                     try the cheapest model first in a scratch copy; escalate only if the check fails
+                                     try the cheapest model first in a scratch copy; escalate only if the check fails.
+                                     The check must fail before the task; edits to existing tests count as a failure
+                                     (--allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
   ctx-holder profile advised|frugal|off [--dry-run]
                                      advised: Sonnet + Opus advisor · frugal: Haiku + Opus advisor, Haiku subagents
 
@@ -95,17 +97,27 @@ async function main() {
     }
     case 'run': {
       const { runCascade } = await import('./cascade.mjs');
+      const { Store } = await import('./store.mjs');
       const dd = argv.indexOf('--');
       const extraArgs = dd >= 0 ? argv.slice(dd + 1) : [];
       const own = dd >= 0 ? argv.slice(0, dd) : argv;
+      const VALUED = new Set(['--verify', '--tiers', '--budget-per-tier']);
       const fl = (n, d) => { const i = own.indexOf(n); return i >= 0 ? own[i + 1] : d; };
-      const task = own.slice(1).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--')).join(' ');
+      const task = own.slice(1).filter((a, i, all) => !a.startsWith('--') && !VALUED.has(all[i])).join(' ');
+      const store = new Store();
+      const history = own.includes('--no-adaptive') ? null : store.cascadeHistory();
       const r = runCascade({ task, verify: fl('--verify'), tiers: fl('--tiers', 'haiku,sonnet,opus'), budgetPerTier: fl('--budget-per-tier', null),
-        extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), log: (m) => console.error(m) });
+        extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), history,
+        allowPassingCheck: own.includes('--allow-passing-check'), allowTestEdits: own.includes('--allow-test-edits'),
+        log: (m) => console.error(m) });
+      if (r.attempts?.length) store.recordCascade(r.attempts);
+      store.close();
+      if (r.skipped?.length) console.error(`Skipped ${r.skipped.join(', ')}: in this repo it has failed often enough that starting higher is cheaper on average (--no-adaptive to always start at the bottom).`);
       if (r.dryRun) { console.log(`Would try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree (${r.untracked} untracked files copied in).`); return; }
+      if (r.stopped) { console.log(r.message); process.exitCode = 2; return; }
       const spent = `$${r.totalUsd.toFixed(3)} over ${r.attempts.length} attempt(s)`;
-      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.emptyChange ? 'The check passed with no changes needed.' : r.applied ? 'The change is now in your working tree (review it with git diff).' : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
-      else { console.log(`No tier passed the check. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
+      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.applied ? `Changed ${r.files.length} file(s) in your working tree; review with git diff.` : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
+      else { console.log(`No tier passed. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
       return;
     }
     case 'profile': {

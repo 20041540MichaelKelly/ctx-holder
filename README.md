@@ -90,7 +90,7 @@ It splits the bill into cache writes, cache reads, output and input, shows subag
 node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
 ```
 
-It runs Haiku in a scratch copy of your repo, then runs your check. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
+It first checks that your check fails right now (if it already passes, it can't tell a fix from no change, so it stops). Then it runs Haiku in a scratch copy of your repo and runs your check. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. An attempt that changes nothing, or edits an existing test to make it pass, counts as a failure. Once a repo has enough history, a model that keeps failing there is skipped. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
 
 **3. A cheaper model that asks Opus.** Claude Code's advisor tool lets a cheaper model consult Opus at hard decisions:
 

@@ -87,6 +87,40 @@ writeFileSync(join(repo, 'answer.txt'), 'old\n'); execFileSync('rm', ['-f', join
 const r2 = runCascade({ task: 'x', verify: 'false', tiers: 'haiku,sonnet', cwd: repo, claudeBin: fake.replace('.mjs', '.cjs') });
 assert.equal(r2.ok, false); assert.equal(readFileSync(join(repo, 'answer.txt'), 'utf8'), 'old\n');
 
+// --- guards: a check that already passes, a tier that does nothing, a tier that edits tests
+mkdirSync(join(repo, 'test'), { recursive: true });
+writeFileSync(join(repo, 'test', 'answer.test.sh'), 'grep -qx 42 answer.txt\n');
+execFileSync('git', ['-C', repo, 'add', '.']); execFileSync('git', ['-C', repo, 'commit', '-qm', 'add test']);
+const fake2 = join(home, 'fake2.cjs');
+writeFileSync(fake2, `#!/usr/bin/env node
+const fs = require('fs'); const a = process.argv.slice(2); const model = a[a.indexOf('--model') + 1];
+const plan = JSON.parse(process.env.FAKE_PLAN)[model];
+if (plan === 'tamper') fs.writeFileSync('test/answer.test.sh', 'true\\n');
+if (plan === 'good') fs.writeFileSync('answer.txt', '42\\n');
+console.log(JSON.stringify({ total_cost_usd: 0.05, num_turns: 2 }));
+`);
+chmodSync(fake2, 0o755);
+const run2 = (plan, extra = {}) => { process.env.FAKE_PLAN = JSON.stringify(plan); return runCascade({ task: 't', verify: 'sh test/answer.test.sh', tiers: 'haiku,sonnet,opus', cwd: repo, claudeBin: fake2, ...extra }); };
+writeFileSync(join(repo, 'answer.txt'), 'old\n');
+let g2 = run2({ haiku: 'nothing', sonnet: 'tamper', opus: 'good' });
+assert.deepEqual(g2.attempts.map((a) => [a.tier, a.pass, a.reason]), [['haiku', false, 'made no changes'], ['sonnet', false, 'edited existing tests (test/answer.test.sh)'], ['opus', true, null]]);
+assert.equal(readFileSync(join(repo, 'test', 'answer.test.sh'), 'utf8'), 'grep -qx 42 answer.txt\n', 'tampered test never reaches your tree');
+assert.equal(readFileSync(join(repo, 'answer.txt'), 'utf8'), '42\n');
+// now the check passes before any change: the cascade refuses to judge
+g2 = run2({ haiku: 'good' });
+assert.equal(g2.stopped, 'check-already-passes'); assert.equal(g2.attempts.length, 0);
+assert.equal(run2({ haiku: 'good' }, { allowPassingCheck: true }).stopped, undefined);
+
+// --- adaptive start: a tier that keeps failing gets skipped once it is cheaper to start higher
+const { chooseStart, parseTiers } = await import('../src/cascade.mjs');
+const T = parseTiers('haiku,sonnet,opus');
+assert.equal(chooseStart(T, []).start, 0, 'no history: start at the bottom');
+const hist = (tier, n, passes, cost) => Array.from({ length: n }, (_, i) => ({ tier, pass: i < passes, costUsd: cost }));
+assert.equal(chooseStart(T, [...hist('haiku', 10, 9, 0.02), ...hist('sonnet', 3, 3, 0.4)]).start, 0, 'cheap and usually right: keep it');
+assert.equal(chooseStart(T, [...hist('haiku', 12, 1, 0.3), ...hist('sonnet', 10, 9, 0.4), ...hist('opus', 2, 2, 1.0)]).start, 1, 'rarely right and not cheap: skip');
+assert.equal(chooseStart(T, [...hist('haiku', 10, 1, 0.3), ...hist('sonnet', 10, 9, 0.4)]).start, 0, 'unknown cost above: never skip');
+assert.equal(chooseStart(T, [...hist('haiku', 3, 0, 0.3)]).start, 0, 'too little evidence to skip');
+
 // --- profiles
 const sp = join(home, '.claude', 'settings.json');
 writeFileSync(sp, JSON.stringify({ model: 'opus', theme: 'dark' }));

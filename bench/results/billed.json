@@ -184,5 +184,55 @@
       "successLow": 144,
       "successHigh": 144
     }
+  },
+  "judgeNoise": [
+    {
+      "f": 0,
+      "expectedSolved": 31,
+      "of": 31,
+      "billedShareOfRef": 0.407
+    },
+    {
+      "f": 0.1,
+      "expectedSolved": 30.6,
+      "of": 31,
+      "billedShareOfRef": 0.401
+    },
+    {
+      "f": 0.25,
+      "expectedSolved": 30,
+      "of": 31,
+      "billedShareOfRef": 0.393
+    },
+    {
+      "f": 0.5,
+      "expectedSolved": 29,
+      "of": 31,
+      "billedShareOfRef": 0.378
+    }
+  ],
+  "adaptiveStart": {
+    "groups": 221,
+    "skips": 0,
+    "solved": 218,
+    "adaptiveUsd": 9.363,
+    "fixedOrderUsd": 9.363
+  },
+  "startupPrefix": {
+    "claude-opus-4-8": {
+      "runs": 7,
+      "medianFirstPromptTokens": 20024,
+      "medianShareOfRunCost": 0.187
+    },
+    "claude-sonnet-5": {
+      "runs": 101,
+      "medianFirstPromptTokens": 31916,
+      "medianShareOfRunCost": 0.375
+    },
+    "claude-haiku-4-5": {
+      "runs": 179,
+      "medianFirstPromptTokens": 24038,
+      "medianShareOfRunCost": 0.254
+    }
   }
 }

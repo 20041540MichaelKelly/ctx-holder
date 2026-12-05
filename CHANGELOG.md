@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 (2026-12-05)
+
+- Cascade guards: the check must fail before any model runs; an attempt that changes nothing, or edits an existing test, fails.
+- Adaptive start tier from this repo's past cascades, deliberately reluctant (an eager version cost 4% more on replay).
+- Tool definitions cut from ~911 to ~497 tokens; `recent` and `memory_stats` folded into `recall` (old names still answer).
+- Benchmark: judge-noise sensitivity, adaptive-start replay, and the start-up prefix cost per session.
+
 ## 0.6.0 (2026-12-05)
 
 - `ctx-holder cost`: where your Claude Code money went, from local transcripts (cache writes, reads, output, input, subagents, start-up prefix, tools ranked by real cost), and the same tokens repriced at Sonnet and Haiku.

@@ -11,94 +11,55 @@ const store = new Store();
 let frugal = null; // built lazily: indexing is only paid for when context_for is used
 const log = (...a) => process.stderr.write(`[ctx-holder] ${a.join(' ')}\n`);
 
+// Tool schemas sit in every request's prefix unless Claude Code defers them, so they are kept
+// short: about 450 tokens for all six. `recent` and `memory_stats` still answer if called
+// (older setups), but are no longer listed: recall with an empty query lists recent memories.
 const TOOLS = [
   {
     name: 'context_for',
-    description:
-      'Return the most relevant code for a task, packed into a token budget with no AI involved: files ranked by ' +
-      'identifier-aware BM25F, similar past commits and the import graph; shown as skeletons (signatures) with only ' +
-      'the function bodies that match the task expanded. Blocks already returned earlier in this session are ' +
-      'replaced by a one-line reference. Use this INSTEAD of reading many files when starting a task.',
+    description: 'Most relevant code for a task within a token budget: skeletons, with only matching bodies expanded. ' +
+      'Use instead of reading many files when starting a task.',
     inputSchema: {
       type: 'object',
       properties: {
-        task: { type: 'string', description: 'What you are trying to do, in plain words (an issue, a bug, a feature).' },
-        token_budget: { type: 'integer', minimum: 500, maximum: 32000, default: 4000 },
-        dedupe: { type: 'boolean', default: true, description: 'Skip blocks already sent in this session.' },
+        task: { type: 'string', description: 'The task in plain words.' },
+        token_budget: { type: 'integer', default: 4000 },
+        dedupe: { type: 'boolean', default: true },
       },
       required: ['task'],
     },
   },
   {
     name: 'recall',
-    description:
-      'Search project memory (decisions, facts, gotchas, todos, preferences) ranked by relevance, ' +
-      'recency and importance, packed into a token budget. Call this BEFORE exploring the codebase ' +
-      'or asking the user about past work.',
+    description: 'Search project memory (decisions, gotchas, todos). Empty query: most recent.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'What you need to know, in plain words or keywords.' },
-        limit: { type: 'integer', minimum: 1, maximum: 30, default: 8 },
-        token_budget: { type: 'integer', minimum: 50, maximum: 4000, default: 800 },
+        query: { type: 'string' },
+        limit: { type: 'integer', default: 8 },
+        token_budget: { type: 'integer', default: 800 },
         kinds: { type: 'array', items: { type: 'string', enum: KINDS } },
       },
-      required: ['query'],
     },
   },
   {
     name: 'remember',
-    description:
-      'Store one durable, self-contained fact about this project: a decision and its reason, a gotcha, ' +
-      'a convention, a todo. One fact per call, written so it makes sense with no other context. ' +
-      'Identical content is de-duplicated.',
+    description: 'Store one durable, self-contained project fact (decision and reason, gotcha, convention, todo).',
     inputSchema: {
       type: 'object',
       properties: {
         content: { type: 'string' },
-        kind: { type: 'string', enum: KINDS, default: 'fact' },
-        importance: { type: 'integer', minimum: 1, maximum: 10, default: 5,
-          description: '10 = always relevant (core architecture, hard rules); 3 = minor detail.' },
+        kind: { type: 'string', enum: KINDS },
+        importance: { type: 'integer', description: '1-10' },
         tags: { type: 'array', items: { type: 'string' } },
-        files: { type: 'array', items: { type: 'string' }, description: 'Related paths.' },
+        files: { type: 'array', items: { type: 'string' } },
       },
       required: ['content'],
     },
   },
-  {
-    name: 'forget',
-    description: 'Delete a memory by id (use when a memory is wrong or superseded).',
-    inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
-  },
-  {
-    name: 'recent',
-    description: 'List the most recently stored memories.',
-    inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 } } },
-  },
-  {
-    name: 'get_file_summary',
-    description:
-      'Get the stored summary of a file (and whether it is stale), or every stored summary under a ' +
-      'directory. Check this BEFORE reading a large file; read the file only if the summary is missing, ' +
-      'stale, or not detailed enough.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-  },
-  {
-    name: 'set_file_summary',
-    description:
-      'Save a 2-6 line summary of a file you just read: purpose, key exports/functions, dependencies, ' +
-      'gotchas. The file hash is stored so the summary is flagged stale when the file changes.',
-    inputSchema: {
-      type: 'object',
-      properties: { path: { type: 'string' }, summary: { type: 'string' } },
-      required: ['path', 'summary'],
-    },
-  },
-  {
-    name: 'memory_stats',
-    description: 'Counts of memories and file summaries for this project.',
-    inputSchema: { type: 'object', properties: {} },
-  },
+  { name: 'forget', description: 'Delete a wrong or outdated memory by id.', inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } },
+  { name: 'get_file_summary', description: 'Stored summary of a file or directory, flagged if stale.', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
+  { name: 'set_file_summary', description: 'Save a 2-6 line summary of a file you read.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, summary: { type: 'string' } }, required: ['path', 'summary'] } },
 ];
 
 function callTool(name, a = {}) {
@@ -111,6 +72,10 @@ function callTool(name, a = {}) {
       return r.text;
     }
     case 'recall': {
+      if (!String(a.query || '').trim()) {
+        const rows = store.recent(a.limit || 10);
+        return rows.length ? rows.map(formatMemory).join('\n') : 'No memories yet.';
+      }
       const rows = store.recall({ query: a.query, limit: a.limit, tokenBudget: a.token_budget, kinds: a.kinds });
       return rows.length ? rows.map(formatMemory).join('\n') : 'No matching memories.';
     }
@@ -155,7 +120,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.6.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.7.0' },
         instructions:
           'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
           'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',

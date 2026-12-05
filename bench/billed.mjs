@@ -122,6 +122,63 @@ for (const m of [O, S, H]) {
   if (ps.length) effort[m] = { pairs: ps.length, lowOverHighBilled: +(ps.reduce((s, g) => s + billed(g.low), 0) / ps.reduce((s, g) => s + billed(g.high), 0)).toFixed(3), successLow: ps.filter((g) => g.low.success).length, successHigh: ps.filter((g) => g.high.success).length };
 }
 
+// Judge noise: a failed cheap attempt is wrongly accepted with probability f (weak tests).
+function noisy(models, order, ref, f) {
+  const gs = [...groups.values()].filter((g) => models.every((m) => g[m]));
+  let solved = 0, usd = 0;
+  for (const g of gs) {
+    let reach = 1; // probability the cascade is still running at this tier
+    for (const m of order) {
+      usd += reach * billed(g[m]);
+      if (g[m].success) { solved += reach; reach = 0; break; }
+      reach *= 1 - f; // with prob f the wrong answer is accepted and the cascade stops, unsolved
+    }
+  }
+  return { f, expectedSolved: +solved.toFixed(2), of: gs.length, billedShareOfRef: +(usd / gs.reduce((s, g) => s + billed(g[ref]), 0)).toFixed(3) };
+}
+const judgeNoise = [0, 0.1, 0.25, 0.5].map((f) => noisy([O, S, H], [H, S, O], O, f));
+
+// Adaptive start (src/cascade.mjs chooseStart), replayed in task order on the Haiku/Sonnet pairs.
+const { chooseStart, parseTiers } = await import('../src/cascade.mjs');
+function adaptiveReplay() {
+  const tiers = parseTiers('haiku,sonnet');
+  const gs = [...groups.values()].filter((g) => g[H] && g[S]).sort((a, b) => (a[S].task_id + a[S].rep).localeCompare(b[S].task_id + b[S].rep));
+  const hist = []; let usd = 0, fixed = 0, solved = 0, skips = 0;
+  for (const g of gs) {
+    fixed += billed(g[H]) + (g[H].success ? 0 : billed(g[S]));
+    const start = chooseStart(tiers, hist).start;
+    if (start) skips++;
+    for (const t of tiers.slice(start)) {
+      const r = g[t.model === 'haiku' ? H : S];
+      usd += billed(r); hist.push({ tier: t.label, pass: !!r.success, costUsd: billed(r) });
+      if (r.success) { solved++; break; }
+    }
+  }
+  return { groups: gs.length, skips, solved, adaptiveUsd: +usd.toFixed(3), fixedOrderUsd: +fixed.toFixed(3) };
+}
+
+// Fixed start-up cost: the first call's prompt (system prompt, tools, project instructions)
+// is written to the cache in every session, so every extra cascade tier pays it again.
+function startup() {
+  const out = {};
+  const ledger = new Map();
+  for (const l of readFileSync(join(DIR, 'deliverables', 'ledger_turns.jsonl'), 'utf8').trim().split('\n')) {
+    const t = JSON.parse(l); if (!ledger.has(t.run_id)) ledger.set(t.run_id, []); ledger.get(t.run_id).push(t);
+  }
+  for (const m of [O, S, H]) {
+    const shares = [], prompt = [];
+    for (const r of runs.filter((x) => x.model === m && ledger.has(x.run_id))) {
+      const calls = []; let prev = null; // one API call can span several records with the same usage
+      for (const t of ledger.get(r.run_id)) { const k = [t.output_tokens, t.cache_creation_tokens, t.cache_read_tokens, t.input_tokens].join(); if (k !== prev) calls.push(t); prev = k; }
+      const cost = (t) => callCost(m, { input_tokens: t.input_tokens, output_tokens: t.output_tokens, cache_creation_input_tokens: t.cache_creation_tokens, cache_read_input_tokens: t.cache_read_tokens });
+      const total = calls.reduce((s, t) => s + cost(t).total, 0), f = cost(calls[0]);
+      shares.push((f.write + f.input) / total); prompt.push(calls[0].cache_creation_tokens + calls[0].cache_read_tokens + calls[0].input_tokens);
+    }
+    out[m] = { runs: shares.length, medianFirstPromptTokens: median(prompt), medianShareOfRunCost: +median(shares).toFixed(3) };
+  }
+  return out;
+}
+
 const result = {
   source: 'https://github.com/PointFiveLabs/ai-efficiency-benchmark (baseline_claude_code arm)',
   repricingCheck: check,
@@ -129,6 +186,9 @@ const result = {
   haikuSonnet: compare([S, H], [[H, S]], S),
   opusCostShares: { billedPrices: shares(O, 'opus-4'), at55: shares(O, 'claude-opus-5-5') },
   effort,
+  judgeNoise,
+  adaptiveStart: adaptiveReplay(),
+  startupPrefix: startup(),
 };
 writeFileSync(join(HERE, 'results', 'billed.json'), JSON.stringify(result, null, 2) + '\n');
 console.log(JSON.stringify(result, null, 2));

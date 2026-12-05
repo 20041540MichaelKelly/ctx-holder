@@ -36,7 +36,7 @@ assert.equal(init.result.serverInfo.name, 'ctx-holder');
 srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
 const tools = (await rpc('tools/list')).result.tools.map((t) => t.name);
-assert.deepEqual(tools.sort(), ['context_for', 'forget', 'get_file_summary', 'memory_stats', 'recall', 'recent', 'remember', 'set_file_summary']);
+assert.deepEqual(tools.sort(), ['context_for', 'forget', 'get_file_summary', 'recall', 'remember', 'set_file_summary']);
 
 console.log(await call('remember', { content: 'Auth uses JWT in httpOnly cookies, refresh tokens rotate every 15 minutes', kind: 'decision', importance: 8, files: ['src/auth.ts'] }));
 console.log(await call('remember', { content: 'Never run migrations against prod from a laptop; CI pipeline only', kind: 'gotcha', importance: 9 }));
@@ -61,6 +61,7 @@ assert.equal(bad.result.isError, true);
 const unknown = await rpc('nope/method', {});
 assert.equal(unknown.error.code, -32601);
 console.log(await call('memory_stats', {}));
+assert.match(await call('recall', {}), /#\d+/, 'empty recall lists recent memories');
 srv.stdin.end();
 
 const hook = (file, payload, extraEnv = {}) => spawnSync(process.execPath, ['--no-warnings', join(root, 'hooks', file)],
