@@ -90,6 +90,14 @@ export class Store {
         baseline INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS savings_project_ts ON savings (project, ts);
+      CREATE TABLE IF NOT EXISTS read_state (
+        session TEXT NOT NULL,
+        path TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        state TEXT NOT NULL,          -- full | stubbed | skeleton
+        ts INTEGER NOT NULL,
+        PRIMARY KEY (session, path)
+      );
       CREATE TABLE IF NOT EXISTS file_summaries (
         project TEXT NOT NULL,
         path TEXT NOT NULL,
@@ -99,9 +107,15 @@ export class Store {
         PRIMARY KEY (project, path)
       );
     `);
+    this._migrate();
   }
 
   close() { this.db.close(); }
+
+  _migrate() {
+    const cols = this.db.prepare('PRAGMA table_info(savings)').all().map((c) => c.name);
+    if (!cols.includes('kind')) this.db.exec("ALTER TABLE savings ADD COLUMN kind TEXT NOT NULL DEFAULT 'context'");
+  }
 
   getKV(k) { return this.db.prepare('SELECT v FROM kv WHERE k = ?').get(k)?.v; }
   setKV(k, v) {
@@ -232,15 +246,30 @@ export class Store {
   // ---------- savings log (read locally by the hook, status line and CLI; never sent to the model) ----------
 
   /** One context_for call: tokens returned vs tokens for reading the same files whole. */
-  recordSaving({ used, baseline, ts = Date.now() }) {
-    this.db.prepare('INSERT INTO savings (project, ts, used, baseline) VALUES (?, ?, ?, ?)')
-      .run(this.project, ts, Math.round(used), Math.round(Math.max(baseline, used)));
+  recordSaving({ used, baseline, ts = Date.now(), kind = 'context', session = null }) {
+    this.db.prepare('INSERT INTO savings (project, session, ts, used, baseline, kind) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(this.project, session, ts, Math.round(used), Math.round(Math.max(baseline, used)), kind);
+  }
+
+  // ---------- per-session read state (read guard) ----------
+  getReadState(session, path) {
+    return this.db.prepare('SELECT * FROM read_state WHERE session = ? AND path = ?').get(session, path);
+  }
+  setReadState(session, path, hash, state) {
+    this.db.prepare(`INSERT INTO read_state (session, path, hash, state, ts) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(session, path) DO UPDATE SET hash = excluded.hash, state = excluded.state, ts = excluded.ts`)
+      .run(session, path, hash, state, Date.now());
+  }
+  /** After compaction or /clear the earlier reads are gone from context: forget them. */
+  resetReadState(session) {
+    this.db.prepare('DELETE FROM read_state WHERE session = ?').run(session);
+    this.db.prepare('DELETE FROM read_state WHERE ts < ?').run(Date.now() - 7 * 864e5); // housekeeping
   }
 
   /** Newest row recorded in the last `withinMs`, if any; tags it with the session id. */
   claimLatestSaving(session, withinMs = 120_000) {
     const r = this.db.prepare(
-      'SELECT * FROM savings WHERE project = ? AND session IS NULL AND ts >= ? ORDER BY id DESC LIMIT 1'
+      "SELECT * FROM savings WHERE project = ? AND session IS NULL AND kind = 'context' AND ts >= ? ORDER BY id DESC LIMIT 1"
     ).get(this.project, Date.now() - withinMs);
     if (r && session) this.db.prepare('UPDATE savings SET session = ? WHERE id = ?').run(session, r.id);
     return r;

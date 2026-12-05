@@ -1,0 +1,8 @@
+{
+  "express": "8c2fcfcb7d37c9c2e89363b7b86a092768c3a8a3",
+  "flask": "bfc8f983871dcadf0492578d9ab72d951b34c19c",
+  "cobra": "ad460ea8f249db69c943a365fb84f3a59042d54e",
+  "hono": "a325a49160682f5ada172f9f02a96627eef3987c",
+  "requests": "6f66281a1d6326b1b9c4ac09ca30de0fc4e6ef43",
+  "gin": "ea9fab99e01d55a5e4f8daacc0d11ccffaee0a15"
+}

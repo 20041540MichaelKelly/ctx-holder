@@ -80,7 +80,16 @@ export const KEEP_LINES = /^\s*(def |class |func |function |export |return\b|rai
 const STRUCTURAL =/^\s*([\])}>]+[;,)]*|\/\*\*?|\*\/)\s*$/; // closers and comment fences carry structure for ~1 token: always kept
 
 /** Drop blank lines, and (if minGain > 0) lines that add < minGain compressed bytes. */
+const PRUNED = new Map(); // memo: the same chunk is often packed again in later calls
 export function pruneLines(lines, minGain = 0, keepRe = null) {
+  const memoKey = minGain > 0 ? minGain + '|' + (keepRe ? keepRe.source : '') + '|' + lines.join('\n') : null;
+  if (memoKey) { const hit = PRUNED.get(memoKey); if (hit) return hit.slice(); }
+  const out = _prune(lines, minGain, keepRe);
+  if (memoKey) { if (PRUNED.size > 5000) PRUNED.clear(); PRUNED.set(memoKey, out.slice()); }
+  return out;
+}
+
+function _prune(lines, minGain, keepRe) {
   const out = [];
   let window = '';
   for (const l of lines) {

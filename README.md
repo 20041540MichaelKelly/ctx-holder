@@ -37,7 +37,7 @@ On Claude Code older than 2.1.275, use two steps instead:
 /plugin install ctx-holder@ctx-holder
 ```
 
-Restart Claude Code. You get the `context_for` tool, seven memory tools and five hooks. Nothing else to configure.
+Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings to change. The first session in a repo builds an index in the background (about a second for most repos, half a minute for one the size of VS Code) and keeps it on disk for next time.
 
 <details>
 <summary>Manual install from a clone (no plugin)</summary>
@@ -52,25 +52,29 @@ node scripts/install.mjs        # registers the MCP server + hooks (backs up ~/.
 Undo it with `node scripts/uninstall.mjs`. Use either the plugin or the manual install, not both, or you'll get duplicate hooks.
 </details>
 
-## Use it
+## What it does
 
-Ask Claude to start a task with it:
+Once installed, it works on its own. Three things happen:
+
+**1. Big files arrive as outlines.** The first time Claude reads a large source file (about 6,000 tokens or more) in a session, it gets every signature with real line numbers, plus the function bodies that match your request. Hidden bodies say exactly which lines to read. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
+
+**2. Unchanged files aren't sent twice.** If Claude re-reads a file it already has and the file hasn't changed, it gets a one-line note instead of the whole file. Claude Code itself stopped doing this in v2.1.317. If Claude reads it once more, it gets the file, so it can never get stuck. Compaction and `/clear` reset this.
+
+**3. `context_for` finds the code for a task.** Claude is told about it at the start of each session in one sentence. It returns the most relevant files as **skeletons** with only the matching bodies expanded, within a token budget (default 4,000). You can also ask for it:
 
 > Use context_for to find the code for: login fails when the session token expires
 
-You get the most relevant files as **skeletons** (signatures and docs, with bodies shown as `⋯ 12 lines`), and only the function bodies that match your task expanded. A header shows how many tokens it used. Pass `token_budget` to change the default of 4,000.
-
-To try it on any repo from your terminal without Claude, run this inside a clone:
+Try it from a terminal, inside any git repo:
 
 ```bash
 node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token expires" --budget 2000
 ```
 
-To make Claude reach for it on its own, paste [`CLAUDE.md.snippet`](CLAUDE.md.snippet) into your project's `CLAUDE.md`.
+Everything Claude is shown is verbatim source, so edits anchored on it still apply. Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0` or `CTX_HOLDER_SKELETON_TOKENS=0`.
 
 ## See what you saved (costs no tokens)
 
-Every `context_for` call is logged on your machine: the tokens it sent and the tokens the same files would cost if read whole. Three places show the totals, and none of them sends anything to Claude.
+Every saving is logged on your machine: for `context_for`, the tokens it sent against the same files read whole; for the read guard, the outline or note against the full file. Three places show the totals, and none of them sends anything to Claude.
 
 **In the chat, after each call.** A hook prints a line under the tool call:
 
@@ -78,21 +82,25 @@ Every `context_for` call is logged on your machine: the tokens it sent and the t
 ctx-holder saved ~4.8k (63%) tokens vs reading those files whole · session ~8.7k (65%) · today ~8.7k (65%)
 ```
 
-It uses the hook's `systemMessage` field, which Claude Code shows to you and does not add to Claude's context. Turn it off with `CTX_HOLDER_SAVINGS=0`.
+The read guard adds a similar line when it outlines or skips a file. These use the hook's `systemMessage` field, which Claude Code shows to you and does not add to Claude's context. Turn them off with `CTX_HOLDER_SAVINGS=0`.
 
-**In the status bar.** Claude Code's status line runs locally and uses no API tokens. Add this to `~/.claude/settings.json` (the script is copied to `~/.ctx-holder/` the first time a session starts with the plugin):
+**In the status bar.** Claude Code's status line runs locally and uses no API tokens. Plugins can't turn it on themselves, so the first session prints the one command to run. It is:
+
+```bash
+node /path/to/ctx-holder/src/cli.mjs statusline install
+```
+
+It shows `ctx-holder session ↓8.7k (65%) · today ↓8.7k (65%)`, backs up your settings, and keeps any status line you already have (yours shows first). `statusline uninstall` puts it back. Or add it by hand to `~/.claude/settings.json`:
 
 ```json
 "statusLine": { "type": "command", "command": "node ~/.ctx-holder/statusline.mjs", "padding": 0 }
 ```
 
-It shows `ctx-holder session ↓8.7k (65%) · today ↓8.7k (65%)`. From a clone, `node src/cli.mjs statusline install` does this for you, backs up your settings, and keeps any status line you already have (yours shows first). `statusline uninstall` puts it back.
-
 **In the terminal.** `node src/cli.mjs savings` prints today, the last 7 days, all time and all repos.
 
 To see dollars too, set `CTX_HOLDER_USD_PER_MTOK` to your model's input price per million tokens (for example `3`).
 
-What the numbers mean: the baseline assumes Claude would otherwise have read each of those files in full. Token counts are estimates (characters ÷ 4). In the benchmark, reaching every changed file took a median of 2,132 tokens against 9,729 for whole files ([paper](docs/PAPER.md)), so the live figure is a fair guide but not a measured bill.
+What the numbers mean: the baseline assumes Claude would otherwise have read each of those files in full. Token counts are estimates (characters ÷ 4). Fewer tokens is not automatically a smaller bill: most of a Claude Code bill is cached context being re-read each turn, and an extra tool call re-reads it too. The [paper](docs/PAPER.md) (section 6) works through when the saving pays and when it doesn't.
 
 ## How it works
 
@@ -101,8 +109,9 @@ What the numbers mean: the baseline assumes Claude would otherwise have read eac
 3. **Expand only what matters.** Function bodies that match the task are filled back in, best value per token first, until the budget runs out.
 4. **Drop filler lines.** Inside those bodies, lines that add almost nothing to a gzip stream are removed.
 5. **Don't repeat itself.** Anything already sent in the session becomes a one-line reference.
+6. **Guard the Read tool.** A hook swaps a big file's first read for its outline and an unchanged re-read for a one-line note, using Claude Code's `updatedToolOutput` hook field.
 
-It runs in about 0.1 to 0.2 seconds on a small repo and costs no tokens. Supports JavaScript, TypeScript, Python and Go. History signals switch on once a repo has 20 or more commits.
+The index is cached on disk and refreshed only for files that changed, and git history is read incrementally. A call takes well under a second on a typical repo once the index is built. JavaScript, TypeScript, Python and Go are fully supported and benchmarked. Java, Kotlin, C#, Rust, Swift, PHP, Scala and C/C++ get outlines and search, but no import graph and no benchmark yet. History signals switch on once a repo has 20 or more commits.
 
 ## Results
 
@@ -120,6 +129,16 @@ Honest caveats: tokens are estimated at 4 characters per token. The task descrip
 
 ![Tokens until every changed file is in context](docs/figures/tokens-to-full-recall.png)
 
+**Read guard** (same 900 commits, every changed file opened as Claude would open it, 1,224 reads):
+
+| | Read today | With the read guard |
+| --- | --- | --- |
+| Reads it changes (files of 6,000+ tokens) | | 32% of reads, holding 65% of read tokens |
+| Tokens for those reads, first view | 100% | **48%** |
+| Edited lines visible in the first view | 100% | 70% on average |
+| Tokens including follow-up reads of every hidden edited body | 100% | **52%** (0.8 extra reads per file) |
+| All file reads together | 100% | **69%** |
+
 ## Memory tools
 
 ctx-holder also keeps long-term memory per project (the nearest git root), in SQLite at `~/.ctx-holder/memory.db`.
@@ -127,7 +146,7 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | Piece | What it does |
 | --- | --- |
 | `recall` / `remember` / `forget` / `recent` | Ranked by relevance, recency and importance (after Generative Agents), packed into a token budget |
-| `SessionStart` hook | A ~600-token project brief at the start of each session |
+| `SessionStart` hook | One sentence about `context_for`, plus the top memories (within 600 tokens) when there are any |
 | `UserPromptSubmit` hook | Adds the few memories that match your prompt; adds nothing when nothing matches |
 | `get_file_summary` / `set_file_summary` | Short summaries instead of re-reading big files, flagged STALE when the file changes |
 | `PreCompact` / `SessionEnd` hooks | Optional: save decisions before context is compacted (set `CTX_HOLDER_HARVEST=1`; one extra `claude -p` call each time) |
@@ -146,6 +165,13 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_MIN_RELEVANCE` | 0.35 | 0 to 1; raise it to inject less |
 | `CTX_HOLDER_HARVEST` | off | `1` turns on automatic saving of decisions |
 | `CTX_HOLDER_HARVEST_MODEL` | `haiku` | Model used for that saving |
+| `CTX_HOLDER_READ_GUARD` | on | `0` leaves the Read tool alone |
+| `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
+| `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
+| `CTX_HOLDER_SAVINGS` | on | `0` hides the savings lines in the chat |
+| `CTX_HOLDER_USD_PER_MTOK` | unset | Your input price per million tokens, to show dollars |
+| `CTX_HOLDER_PREWARM` | on | `0` skips building the index when a session starts |
+| `CTX_HOLDER_INDEX_DIR` | `~/.ctx-holder/index` | Where the code index is cached |
 </details>
 
 <details>
@@ -156,6 +182,8 @@ node src/cli.mjs context "<task>" [--budget 4000]   # packed context for the cur
 node src/cli.mjs stats | recent | brief | recall "<query>"
 node src/cli.mjs add decision 8 "We use pnpm, not npm"
 node src/cli.mjs forget 12
+node src/cli.mjs savings                            # tokens saved: today, 7 days, all time
+node src/cli.mjs statusline install | uninstall
 node src/cli.mjs doctor                             # checks Node, git and Claude Code
 ```
 </details>
@@ -169,6 +197,7 @@ npm run bench:signals     # about 45 s
 npm run bench:tune        # ranking table + leave-one-repo-out weights
 npm run bench:pack        # about 5 min
 npm run bench:report      # budgets, ledger, compression, confidence intervals
+npm run bench:readguard   # the read guard table (needs bench:signals first)
 npm run bench:figures     # redraws docs/figures (needs Python + matplotlib)
 ```
 
@@ -176,7 +205,7 @@ Results land in `bench/results/`. The ones behind every number above are committ
 
 ## Contributing
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). The most useful contributions right now are an end-to-end test of task success and cost with and without `context_for`, more languages in the parser, and benchmark runs on bigger repos.
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). The most useful contributions right now are an end-to-end test of task success and billed cost with and without ctx-holder, import graphs and benchmarks for the newer languages, and benchmark runs on bigger repos.
 
 ## License
 

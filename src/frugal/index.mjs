@@ -1,21 +1,28 @@
 // Frugal Context for a live working tree: what the `context_for` MCP tool calls.
-// Indexes the repository (cached by path + mtime + size), mines git history once per HEAD,
+// Indexes the repository (cached on disk by path + mtime + size), reads git history incrementally,
 // ranks files with the weights tuned on the benchmark, packs into a token budget, and
 // replaces anything already sent in this session with a short reference (context ledger).
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { homedir } from 'node:os';
+import v8 from 'node:v8';
 import { readGitLog, History } from './history.mjs';
 import { RepoIndex, analyzeBlob } from './pipeline.mjs';
+import { parseFile } from './parse.mjs';
 import { estimateTokens } from './tokenize.mjs';
 import { renderFile, KEEP_LINES } from './pack.mjs';
 
 // Tuned on 900 commits from 6 repositories (bench/results/ranking.json, "globalWeights").
 export const TUNED_WEIGHTS = { hist: 0.5, co: 0, graph: 0.5, prior: 0.4 };
 
-const SRC = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$/;
+const SRC = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$|\.(java|kt|kts|cs|rs|swift|php|scala|c|cc|cpp|cxx|h|hh|hpp)$/;
 const SKIP = /(^|\/)(node_modules|dist|build|vendor|third_party|\.git|coverage)\//;
-const isTest = (p) => /(^|\/)(tests?|__tests__|spec|testdata|fixtures?)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$|_test\.go$|(^|\/)test_[^/]*\.py$|_test\.py$/.test(p);
+const isTest = (p) => /(^|\/)(tests?|__tests__|spec|testdata|fixtures?)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$|_test\.go$|(^|\/)test_[^/]*\.py$|_test\.py$|Tests?\.(java|kt|cs|swift|scala)$|_test\.(rs|cc|cpp)$/.test(p);
+
+const CACHE_VERSION = 1;
+const MAX_COMMITS = 5000;
+export const defaultCacheDir = () => process.env.CTX_HOLDER_INDEX_DIR || join(homedir(), '.ctx-holder', 'index');
 
 function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
 
@@ -28,17 +35,49 @@ export class Ledger {
 }
 
 export class FrugalContext {
-  constructor(repoDir, { includeTests = false, maxFileBytes = 200_000 } = {}) {
+  /**
+   * cacheDir: where the index survives between sessions (null = memory only).
+   * Defaults to ~/.ctx-holder/index, or CTX_HOLDER_INDEX_DIR.
+   */
+  constructor(repoDir, { includeTests = false, maxFileBytes = 200_000, cacheDir = defaultCacheDir() } = {}) {
     this.dir = repoDir;
     this.includeTests = includeTests;
     this.maxFileBytes = maxFileBytes;
-    this.cache = new Map(); // path -> {key, analysis}
+    this.cache = new Map(); // path -> {key, a: {tf, info}} ; parsed/text reloaded on demand
     this.historyHead = null;
     this.history = null;
+    this.commits = [];
     this.ledger = new Ledger();
+    this.cacheFile = cacheDir ? join(cacheDir, hash(repoDir) + '-' + hash(repoDir.split('').reverse().join('')) + '.v8') : null;
+    this.lastIndex = null; this.lastSig = null;
+    this.dirty = false;
+    this._load();
   }
 
   _git(args) { return execFileSync('git', ['-C', this.dir, ...args], { maxBuffer: 1 << 30 }).toString(); }
+
+  _load() {
+    if (!this.cacheFile || !existsSync(this.cacheFile)) return;
+    try {
+      const c = v8.deserialize(readFileSync(this.cacheFile));
+      if (c.version !== CACHE_VERSION || c.dir !== this.dir) return;
+      this.cache = c.files;
+      this.commits = c.commits || [];
+      this.commitsHead = c.head || null;
+    } catch { /* corrupt or from another Node version: rebuild */ }
+  }
+
+  /** Write the index to disk (atomic rename) so the next session starts warm. */
+  save() {
+    if (!this.cacheFile || !this.dirty) return;
+    try {
+      mkdirSync(dirname(this.cacheFile), { recursive: true });
+      const tmp = this.cacheFile + '.' + process.pid + '.tmp';
+      writeFileSync(tmp, v8.serialize({ version: CACHE_VERSION, dir: this.dir, files: this.cache, commits: this.commits, head: this.commitsHead }));
+      renameSync(tmp, this.cacheFile);
+      this.dirty = false;
+    } catch { /* a missing cache only costs speed */ }
+  }
 
   _files() {
     let list;
@@ -51,27 +90,58 @@ export class FrugalContext {
     let head = null;
     try { head = this._git(['rev-parse', 'HEAD']).trim(); } catch { /* no commits yet */ }
     if (head === this.historyHead) return;
+    if (head && head !== this.commitsHead) {
+      // Incremental: only read commits since the cached head when it is still an ancestor.
+      let fresh = null;
+      if (this.commitsHead) {
+        try {
+          execFileSync('git', ['-C', this.dir, 'merge-base', '--is-ancestor', this.commitsHead, head], { stdio: 'ignore' });
+          fresh = readGitLog(this.dir, { maxCommits: MAX_COMMITS, rev: `${this.commitsHead}..${head}` });
+        } catch { fresh = null; }
+      }
+      this.commits = fresh ? this.commits.concat(fresh).slice(-MAX_COMMITS) : readGitLog(this.dir, { maxCommits: MAX_COMMITS });
+      this.commitsHead = head;
+      this.dirty = true;
+    }
+    if (!head) this.commits = [];
     this.historyHead = head;
     this.history = new History({ isSource: (p) => SRC.test(p) && !SKIP.test(p) && (this.includeTests || !isTest(p)) });
-    if (head) for (const c of readGitLog(this.dir, { maxCommits: 5000 })) this.history.add(c);
+    for (const c of this.commits) this.history.add(c);
   }
 
-  /** Build (or refresh) the index of the working tree. */
+  /** A blob whose parse tree and text are reloaded from disk only when the packer needs them. */
+  _blob(p, a) {
+    const dir = this.dir;
+    let parsed = a.parsed, text = a.text;
+    return {
+      tf: a.tf, info: a.info,
+      get text() { if (text == null) { try { text = readFileSync(join(dir, p), 'utf8'); } catch { text = ''; } } return text; },
+      get parsed() { if (!parsed) parsed = parseFile(p, this.text); return parsed; },
+    };
+  }
+
+  /** Build (or refresh) the index of the working tree. Unchanged trees reuse the last index. */
   index() {
     this._ensureHistory();
-    const blobs = new Map();
+    const entries = [];
+    const seen = new Set();
     for (const p of this._files()) {
       const abs = join(this.dir, p);
       let st; try { st = statSync(abs); } catch { continue; }
       if (!st.isFile() || st.size > this.maxFileBytes) continue;
       const key = `${st.mtimeMs}:${st.size}`;
       let c = this.cache.get(p);
-      if (!c || c.key !== key) { c = { key, analysis: analyzeBlob(p, readFileSync(abs, 'utf8')) }; this.cache.set(p, c); }
-      blobs.set(p, c.analysis);
+      if (!c || c.key !== key) {
+        const text = readFileSync(abs, 'utf8');
+        const a = analyzeBlob(p, text, { lite: true });
+        c = { key, a: { tf: a.tf, info: a.info } };
+        this.cache.set(p, c);
+        this.dirty = true;
+      }
+      seen.add(p);
+      entries.push([p, c]);
     }
-    let goModule = null;
-    const gm = join(this.dir, 'go.mod');
-    if (existsSync(gm)) goModule = (readFileSync(gm, 'utf8').match(/^module\s+(\S+)/m) || [])[1] || null;
+    for (const p of this.cache.keys()) if (!seen.has(p)) { this.cache.delete(p); this.dirty = true; }
     const touchedNow = new Set();
     try {
       for (const line of this._git(['status', '--porcelain', '-uall']).split('\n')) {
@@ -79,7 +149,16 @@ export class FrugalContext {
         if (p) touchedNow.add(p);
       }
     } catch { /* not fatal */ }
-    return new RepoIndex(blobs, { history: this.history, goModule, touchedNow });
+    const sig = hash(entries.map(([p, c]) => p + c.key).join('|') + '#' + this.historyHead + '#' + [...touchedNow].sort().join(','));
+    if (this.lastIndex && sig === this.lastSig) return this.lastIndex;
+    let goModule = null;
+    const gm = join(this.dir, 'go.mod');
+    if (existsSync(gm)) goModule = (readFileSync(gm, 'utf8').match(/^module\s+(\S+)/m) || [])[1] || null;
+    const blobs = new Map(entries.map(([p, c]) => [p, this._blob(p, c.a)]));
+    this.lastIndex = new RepoIndex(blobs, { history: this.history, goModule, touchedNow, baselines: false });
+    this.lastSig = sig;
+    this.save();
+    return this.lastIndex;
   }
 
   /**

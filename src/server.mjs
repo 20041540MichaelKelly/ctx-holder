@@ -155,14 +155,20 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.4.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.5.0' },
         instructions:
-          'Project memory. Call recall before exploring code or asking about past work; ' +
-          'get_file_summary before reading big files; remember durable decisions/gotchas; ' +
-          'set_file_summary after reading an important file.',
+          'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
+          'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',
       });
     }
     case 'notifications/initialized':
+      // Build the code index in the background so the first context_for call is fast.
+      // A request that arrives meanwhile simply waits for this to finish.
+      if (process.env.CTX_HOLDER_PREWARM !== '0') setTimeout(() => {
+        try { if (!frugal) frugal = new FrugalContext(store.project); frugal.index(); log('index warm'); }
+        catch (e) { log('prewarm skipped:', e.message); }
+      }, 200);
+      return;
     case 'notifications/cancelled':
       return;
     case 'ping':

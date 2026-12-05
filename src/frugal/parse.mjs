@@ -1,11 +1,16 @@
-// Structural parsing for JS/TS, Python and Go with regular expressions and brace /
-// indentation matching. No tree-sitter, no models. Good enough to find definitions,
-// their signatures and their bodies, and the file's imports.
+// Structural parsing with regular expressions and brace / indentation matching. No
+// tree-sitter, no models. Good enough to find definitions, their signatures and bodies,
+// and (for JS/TS, Python and Go, the benchmarked languages) the file's imports.
+// Java, Kotlin, C#, Rust, Swift, PHP, Scala and C/C++ get definitions and bodies only
+// ('brace' family): no import graph, and no benchmark yet.
+
+export const BRACE_EXT = /\.(java|kt|kts|cs|rs|swift|php|scala|c|cc|cpp|cxx|h|hh|hpp)$/;
 
 export function langOf(path) {
   if (/\.(m|c)?jsx?$|\.tsx?$/.test(path)) return 'js';
   if (/\.py$/.test(path)) return 'py';
   if (/\.go$/.test(path)) return 'go';
+  if (BRACE_EXT.test(path)) return 'brace';
   return null;
 }
 
@@ -31,6 +36,17 @@ const GO_DEF = [
 ];
 
 const PY_DEF = /^(\s*)(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/;
+
+// Other brace languages: types, then functions/methods.
+const MODS = '(?:(?:public|private|protected|internal|static|final|abstract|sealed|open|override|virtual|async|suspend|inline|data|partial|readonly|unsafe|extern|const|mutating|fileprivate|pub(?:\\([^)]*\\))?|default|synchronized|native|operator|infix|tailrec|external|@[\\w.]+(?:\\([^)]*\\))?)\\s+)*';
+const BRACE_DEF = [
+  new RegExp('^\\s*' + MODS + '(?:class|interface|enum|record|struct|trait|object|protocol|extension|mod|union|namespace)\\s+([A-Za-z_]\\w*)'),
+  /^\s*impl(?:<[^>]*>)?\s+(?:[\w:<>, ]+\s+for\s+)?([A-Za-z_][\w:]*)/,
+  new RegExp('^\\s*' + MODS + '(?:fn|fun|func|function|def)\\s+(?:<[^>]*>\\s*)?(?:[\\w.]+\\.)?([A-Za-z_]\\w*)\\s*[(<\\[]'),
+  // Java/C#/C++ style: return type then name(  — line ends with '{' or ')' (body brace on next line)
+  /^\s*(?:[\w@<>\[\],.?*&:~]+\s+)+[*&]*([A-Za-z_~][\w:~]*)\s*\([^;]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:throws\s+[\w., ]+)?(?:->\s*[\w:<>*& ]+)?\s*(?:\{\s*)?$/,
+];
+const BRACE_CONTROL = new Set([...CONTROL, 'elif', 'foreach', 'using', 'lock', 'synchronized', 'match', 'when', 'guard', 'sizeof', 'defer', 'unsafe', 'loop', 'return', 'throw', 'new', 'delete', 'else']);
 
 /** Index of the line holding the brace that closes the '{' at (startLine, startCol), skipping strings and comments. */
 function matchBrace(lines, startLine, startCol = 0) {
@@ -66,6 +82,8 @@ function bodyBrace(lines, start) {
   for (let i = start; i < Math.min(lines.length, start + 8); i++) {
     const code = lines[i].replace(/\/\/.*$/, '').trimEnd();
     if (code.endsWith('{')) return [i, code.length - 1];
+    // a one-line definition (struct S { a: u8 } / function f() { return 1 }): its own braces
+    if (i === start && code.includes('{') && /\}[;,)]*$/.test(code)) return [i, code.indexOf('{')];
     if (i > start && /[;}]\s*$/.test(code) && !code.includes('{')) break;
   }
   const c = lines[start].indexOf('{');
@@ -74,11 +92,12 @@ function bodyBrace(lines, start) {
 
 function parseBraceLang(lines, lang) {
   const defs = [];
-  const patterns = lang === 'go' ? GO_DEF : JS_DEF;
+  const patterns = lang === 'go' ? GO_DEF : lang === 'brace' ? BRACE_DEF : JS_DEF;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     let name = null;
     for (const re of patterns) { const m = line.match(re); if (m) { name = m[1]; break; } }
+    if (name && lang === 'brace' && BRACE_CONTROL.has(name)) name = null;
     if (!name && lang === 'js') {
       const m = line.match(JS_METHOD) || line.match(JS_PROP_FN);
       if (m && !CONTROL.has(m[1])) name = m[1];

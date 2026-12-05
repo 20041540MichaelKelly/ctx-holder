@@ -1,10 +1,10 @@
 # Frugal Context: Classical Retrieval and Compression for Token-Efficient Coding Agents
 
-Michael Kelly · December 2026 · Implementation: this repository (`src/frugal/`, `bench/`)
+Michael Kelly · December 2026 (revised 5 December 2026: read guard, cost model, faster index) · Implementation: this repository (`src/frugal/`, `src/readguard.mjs`, `bench/`)
 
 ## Abstract
 
-Coding agents spend most of their input tokens on code they do not need. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. The implementation is 1,002 lines of dependency-free JavaScript, shipped as an MCP tool for the Claude Code CLI.
+Coding agents spend most of their input tokens on code they do not need. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. Because a retrieval tool only helps when the agent calls it, we also add a read guard that needs no cooperation from the agent: a Claude Code hook that replaces the first full read of a large file with a query-conditioned skeleton and an unchanged re-read with a one-line note. Opening every file those 900 commits changed, it cut the affected reads to 52% of their tokens including follow-up reads of hidden code, and all file reads to 69%, at the price of 0.8 extra tool calls per affected file. Since most of an agent's bill is cached context re-read each turn, we give a cost model that shows when that trade pays. The implementation is about 1,300 lines of dependency-free JavaScript, shipped as a Claude Code plugin.
 
 ## 1 Introduction
 
@@ -20,6 +20,8 @@ Contributions:
 2. **A context ledger** that removes repeated tokens across turns by content hash, so unchanged files and function bodies are referenced, not re-sent.
 3. **A token-budget benchmark** mined from public git history with a strict temporal split. It measures how many of the files a real commit changed are present in context at a given budget, with no LLM in the loop.
 4. **An open implementation** inside ctx-holder, a zero-dependency MCP server for the Claude Code CLI, with ablations for each component.
+5. **A read guard** (added in this revision) that applies skeletons and deduplication to the agent's own file reads through a hook, so savings no longer depend on the agent choosing to call a retrieval tool.
+6. **A billed-cost model** for context reduction under prompt caching, with the break-even context size at which an extra tool call cancels the tokens saved.
 
 ## 2 Related work
 
@@ -33,9 +35,13 @@ Prior work splits into five strands, and Frugal Context borrows its mechanism fr
 
 **Mining software history.** ROSE mined association rules from version histories: after one change it predicted 26% of further files, and its top three suggestions held a correct location 64% of the time ([Zimmermann et al., 2004](https://www.st.cs.uni-saarland.de/papers/icse2004/?lang=en)). In IR-based bug localisation, BugLocator combined a revised vector space model with similar past fixes ([Zhou et al., 2012](https://works.bepress.com/david_lo/73)), and priors estimated from version histories raised mean average precision by as much as 30% ([Sisman and Kak, 2012](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_ieee_primary_6224299)). Splitting identifiers such as `userId` into words is standard preprocessing for code search ([Enslen et al., 2009](https://dblp.org/rec/conf/msr/EnslenHPV09)). Its benefit is not universal: in one feature-location study, better splitting helped an IR-only technique in some cases but not a technique that also used dynamic analysis ([Dit et al., 2011](https://www.cs.wm.edu/~denys/pubs/ICPC2011-IdentifierSplitting.pdf)).
 
-**Model-free scoring and selection.** BM25F extends BM25 to weighted fields such as titles and body text ([Robertson and Zaragoza, 2009](https://staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf)). Gzip distance with nearest neighbours was reported to match non-pretrained neural classifiers on six of seven in-distribution datasets, with no training ([Jiang et al., 2022](https://arxiv.org/abs/2212.09410v1)). Those results were later found to rely on optimistic tie-breaking; corrected numbers show some loss when training data is plentiful, and simple bag-of-words matching does as well or better ([Opitz, 2023](https://arxiv.org/abs/2307.15002v2)). We use a compressor only to score lines within a file, not to classify, but the caveat stands. Maximal Marginal Relevance trades query relevance against redundancy when choosing passages ([Carbonell and Goldstein, 1998](https://people.eng.unimelb.edu.au/ammoffat/sigir98/abstracts/carbonell.html)). On the cost side, Anthropic bills cache reads at 0.1x the base input price on most models, so a stable prefix is cheap to repeat ([Anthropic pricing](https://docs.anthropic.com/en/docs/about-claude/pricing)).
+**Model-free scoring and selection.** BM25F extends BM25 to weighted fields such as titles and body text ([Robertson and Zaragoza, 2009](https://staff.city.ac.uk/~sbrp622/papers/foundations_bm25_review.pdf)). Gzip distance with nearest neighbours was reported to match non-pretrained neural classifiers on six of seven in-distribution datasets, with no training ([Jiang et al., 2022](https://arxiv.org/abs/2212.09410v1)). Those results were later found to rely on optimistic tie-breaking; corrected numbers show some loss when training data is plentiful, and simple bag-of-words matching does as well or better ([Opitz, 2023](https://arxiv.org/abs/2307.15002v2)). We use a compressor only to score lines within a file, not to classify, but the caveat stands. Maximal Marginal Relevance trades query relevance against redundancy when choosing passages ([Carbonell and Goldstein, 1998](https://people.eng.unimelb.edu.au/ammoffat/sigir98/abstracts/carbonell.html)). On the cost side, Anthropic bills cache reads at 0.1x the base input price on most models, so a stable prefix is cheap to repeat ([Anthropic pricing](https://docs.anthropic.com/en/docs/about-claude/pricing)); Section 6 uses this to price context reduction.
 
-**The gap.** History and text have been fused for bug localisation, and graphs and budgets for repo maps. We found no work that combines history, text, graph and structure-aware compression into one budgeted packer for LLM context and reports results as recall at a token budget. Tools such as DiffContext pair graph retrieval and BM25 under a budget and grade themselves on git history ([DiffContext](https://mcpservers.org/servers/trakshan-mishra/diffcontext)), the closest prior system we found. Section 5 tests whether the combination pays off.
+**Context management inside agent loops.** Retrieval decides what enters context; a second line of work trims what tool calls return. In SWE-agent on SWE-bench Verified, simply masking older observations halved cost relative to a raw agent while matching, and sometimes slightly exceeding, the solve rate of LLM summarisation ([Lindenbauer et al., 2025](https://arxiv.org/abs/2508.21433v1)). SWE-Pruner performs task-aware, line-level pruning with a separate code classifier attached to the agent ([Wang et al., 2026b](https://arxiv.org/abs/2607.18213)), reporting 23–54% token reduction on agent tasks with minimal impact on performance ([Wang et al., 2026](https://arxiv.org/pdf/2601.16746)). Squeez fine-tunes a 2B model to return the smallest verbatim evidence block from one tool output, reaching 0.86 recall while removing 92% of input tokens ([Kovács, 2026](https://arxiv.org/html/2604.04979)). In the tool ecosystem, Claude Context indexes a repository into a vector database for hybrid BM25 and dense search, and its authors report 39.4% lower token consumption in their own benchmarks ([Zhang, 2026](https://milvus.io/pt/blog/claude-context-reduce-claude-code-token-usage.md)); Serena instead extracts code at the symbol level through language servers ([Serena](https://github.com/dsyme/serena)).
+
+**Tokens are not dollars.** The sharpest result in this area is negative. In 2,908 paired, provider-billed Claude Code runs, the most aggressive tool-output reducer cut tool-output tokens by 38.4% yet raised billed cost by 6.8% ([Weinberger and Hozez, 2026](https://arxiv.org/pdf/2607.12161)). Cache creation and reads made up about 80% of billed cost and tool outputs only about 3.3%, and the reducer's first edit came about 0.94 turns later, with downstream costs roughly four times the retrieval savings. Compression also stripped the byte-exact text that search-and-replace edits need. Any context reducer for a cached agent must therefore count extra turns, not just tokens, and must keep edit anchors verbatim.
+
+**The gap.** History and text have been fused for bug localisation, and graphs and budgets for repo maps. We found no work that combines history, text, graph and structure-aware compression into one budgeted packer for LLM context and reports results as recall at a token budget. Tools such as DiffContext pair graph retrieval and BM25 under a budget and grade themselves on git history ([DiffContext](https://mcpservers.org/servers/trakshan-mishra/diffcontext)), the closest prior system we found. The pruning systems above all use a trained model at pruning time; we found none that applies a model-free, query-conditioned skeleton to the agent's own file reads, or that states when such savings survive prompt caching. Section 5 tests whether the combination pays off, and Section 6 prices it.
 
 ## 3 Method
 
@@ -117,30 +123,44 @@ Inside expanded bodies, blank lines are dropped, and so are lines adding fewer t
 
 Within a session, every file block and every expanded body returned is recorded by path and content hash. If a later call would return an identical file block, it sends a one-line reference to the earlier call instead. Otherwise it sends the skeleton, and replaces each body already sent with a one-line reference. This targets stateless pipelines that rebuild context on every call. In an interactive session, the earlier text is often still in the conversation prefix, where prompt caching already makes it cheap.
 
+### 3.9 Read guard
+
+`context_for` saves nothing unless the agent calls it. The read guard applies the same ideas to the agent's own `Read` calls, through Claude Code's `PostToolUse` hook, which can replace a built-in tool's result via `updatedToolOutput` ([Claude Code changelog, May 2026](https://scripps-ai-enablement.github.io/sci-ai-enabler/guide/advanced/hooks.html)). It acts only on full reads of text files; a read with an offset or limit is the agent asking for specific lines and is never touched. Per session it keeps, for each path, the content hash last seen and what was sent.
+
+1. **First full read of a large source file** (at least 6,000 estimated tokens, about 24 KB): the skeleton of Section 3.6, every shown line verbatim with its real line number, in Claude Code's own `number<TAB>text` format. Each hidden body is one line giving its name, length and the exact `offset` and `limit` that show it. Bodies are opened best match first against the user's latest prompt, using BM25-style scores with idf over the file's own bodies, until the view reaches half the file's tokens. If the view would still exceed 70% of the file, the file passes through.
+2. **Re-read of an unchanged file**, after a full read in the same session: a one-line note that the earlier result is still current. Claude Code returned a similar stub itself until v2.1.317 removed it ([wmedia, 2026](https://wmedia.es/en/tips/claude-code-rereading-same-file-tokens)).
+3. **Everything else passes through.** In particular, a second full read after a skeleton or a note returns the whole file, so the agent can never be stuck behind the guard, and a file the agent has already seen comes back in full after it changes.
+
+Compaction and `/clear` remove earlier reads from the conversation, so the `SessionStart` hook, which fires with source `compact` or `clear` after them, resets the per-session state. The guard never prunes lines inside what it shows (Section 3.7 applies to `context_for` only), because edits are anchored on exact text.
+
 ## 4 Implementation in ctx-holder
 
-Frugal Context ships as 1,002 lines of plain JavaScript inside ctx-holder, with no npm dependencies. It runs on Node 22.5 or later and uses only the standard library: `zlib` for deflate and `child_process` for git.
+Frugal Context and the read guard ship as 1,317 lines of plain JavaScript inside ctx-holder, with no npm dependencies. They run on Node 22.5 or later and use only the standard library: `zlib` for deflate, `v8` to serialise the index, `node:sqlite` for session state and `child_process` for git.
 
 | Module | Lines | Role |
 | --- | --- | --- |
-| `src/frugal/tokenize.mjs` | 84 | Identifier splitting, light stemmer, stop list, token estimate |
-| `src/frugal/parse.mjs` | 160 | Definitions, signatures, bodies and imports for JS/TS, Python and Go |
-| `src/frugal/bm25.mjs` | 77 | BM25 and BM25F |
+| `src/frugal/tokenize.mjs` | 103 | Identifier splitting (memoised), light stemmer, stop list, token estimate |
+| `src/frugal/parse.mjs` | 179 | Definitions, signatures, bodies; imports for JS/TS, Python and Go |
+| `src/frugal/bm25.mjs` | 85 | BM25 and BM25F with postings lists |
 | `src/frugal/history.mjs` | 118 | `git log` reader, similar commits, co-change, decayed prior |
-| `src/frugal/graph.mjs` | 94 | Import resolution and personalised PageRank |
-| `src/frugal/pack.mjs` | 218 | Skeletons, chunks, gzip pruning, knapsack packer |
-| `src/frugal/pipeline.mjs` | 127 | Index, fusion and ranking |
-| `src/frugal/index.mjs` | 124 | Live working-tree index, context ledger |
+| `src/frugal/graph.mjs` | 119 | Import resolution and personalised PageRank over compressed sparse rows |
+| `src/frugal/pack.mjs` | 227 | Skeletons, chunks, gzip pruning, knapsack packer |
+| `src/frugal/pipeline.mjs` | 133 | Index, fusion and ranking |
+| `src/frugal/index.mjs` | 206 | Live working-tree index, disk cache, incremental history, context ledger |
+| `src/readguard.mjs` | 112 | Read guard (Section 3.9) |
+| `hooks/read-guard.mjs` | 35 | The `PostToolUse` hook that calls it |
 
-The parser uses regular expressions with brace matching for JavaScript, TypeScript and Go, and indentation for Python. It is not a full parser. One fix mattered in practice: the brace that opens a body is taken to be the one that ends the signature line. Otherwise TypeScript generics such as `<E extends Env = {}>` close a class after three lines.
+The parser uses regular expressions with brace matching for JavaScript, TypeScript and Go, and indentation for Python. It is not a full parser. One fix mattered in practice: the brace that opens a body is taken to be the one that ends the signature line. Otherwise TypeScript generics such as `<E extends Env = {}>` close a class after three lines. A second fix in this revision: a one-line definition such as `struct S { a: u8 }` now keeps its own braces instead of borrowing the next definition's. Java, Kotlin, C#, Rust, Swift, PHP, Scala and C/C++ get definitions and bodies from the same brace matcher, but no import resolution, and none of them is benchmarked.
 
-The MCP server gains one tool, `context_for(task, token_budget, dedupe)`. It indexes the working tree lazily, caching each file's analysis by path, modification time and size, and re-reads history only when `HEAD` moves. On ctx-holder's own repository a cold call took 205 ms and a warm one 123 ms. In the benchmark, indexing a snapshot and computing every signal averaged about 50 ms per task, including the git reads.
+The MCP server gains one tool, `context_for(task, token_budget, dedupe)`. Each file's terms and imports are cached by path, modification time and size, and the cache is saved to disk, so a new session reloads it instead of re-parsing. Parse trees and text are reloaded only for the few files that get packed. History is read incrementally from the last cached `HEAD` when that commit is still an ancestor. The index is built in the background when the server starts, so the first call does not wait for it.
+
+Speed was the main problem on large repositories, so this revision profiled it. On VS Code (22,330 tracked files, 11,024 indexed), the original code needed 33.7 s per call when started fresh. Identifier splitting took the largest share of the time. We now memoise identifier terms, score BM25F from postings lists rather than every document, skip the two benchmark-only BM25 indexes in the live tool, run PageRank over compressed sparse rows, and memoise pruned bodies. A cold call now takes about 23 to 29 s, a fresh process with the disk cache about 5 s, and a repeat call in a running server about 1 s. On express and flask, cold calls take 0.6 to 0.7 s and warm ones 0.4 to 0.5 s, including `git` and process start-up. All published rankings and packed results are unchanged by these optimisations; we re-ran the benchmark at pinned revisions (`bench/revs.json`) and the summary differs only in a mean token count's third decimal place.
 
 The benchmark (`bench/run.mjs`, `tune.mjs`, `report.mjs`) and its raw results live in the same repository, so every number in Section 5 can be regenerated with three commands.
 
 ## 5 Evaluation
 
-On 900 real commits from six repositories, Frugal Context put the code a change needed into context with far fewer tokens than whole-file BM25. It needed a median of 2,132 tokens to include every changed file, against 9,729. At any fixed budget it covered more files and more of the edited code.
+On 900 real commits from six repositories, Frugal Context put the code a change needed into context with far fewer tokens than whole-file BM25. It needed a median of 2,132 tokens to include every changed file, against 9,729. At any fixed budget it covered more files and more of the edited code. Replayed on the same commits, the read guard cut the agent's own reads of the changed files to 69% of their tokens, follow-up reads included.
 
 ### 5.1 Setup
 
@@ -223,6 +243,26 @@ Pruning by compressed information removes 3.5% to 9.7% of body tokens at a 5-byt
 
 Over sessions of five consecutive tasks at an 8,000-token budget, the ledger as implemented saved 15.6% of packed tokens: 6.4% from file blocks identical to earlier ones, and the rest from bodies already sent. The saving ranged from 8.6% in hono, the largest and fastest-moving repository, to 23.7% in express. This is a simulation: consecutive commits stand in for the turns of one working session.
 
+### 5.7 Read guard
+
+To test the read guard without a model, we replay what an agent does when it opens the files it must change. For each of the 900 test commits, every changed source file is read in full at the parent commit, as `Read` would return it, and passed through the guard with the commit message as the user's request. We measure the view's tokens, the share of edited lines (removed or changed lines; for pure insertions, the two anchor lines) that the view shows verbatim, and the tokens needed to see every edited line if the agent then reads each hidden body that holds one with the `offset` and `limit` the view gives. Each such follow-up is charged 30 tokens of call overhead. Files the guard does not touch count at full size.
+
+| | Value |
+| --- | --- |
+| File reads | 1,224 |
+| Reads the guard changes (6,000+ tokens) | 32% of reads, 65% of read tokens |
+| Mean size of those files | 10,024 tokens |
+| First view, share of full tokens | 47.7% |
+| Edited lines visible in the first view (mean) | 70.0% |
+| Reads with every edited line visible at once | 53.6% |
+| With follow-up reads of every hidden edited body | 51.7% of full tokens |
+| Follow-up reads per affected file (mean) | 0.79 |
+| All 1,224 reads together, with follow-ups | 68.6% of full tokens |
+
+Conditioning on the request matters. With no request, the guard shows signatures only: the first view falls to 28.4% of the file but shows 24.7% of the edited lines, and seeing them all needs 1.65 follow-up reads per file. The 50% cap on the view trades tokens against follow-ups. At 35% the affected reads cost 43.6% of full tokens with 1.12 follow-ups; at 65% they cost 62.6% with 0.55. The 6,000-token threshold and the 50% cap were set before this measurement and not tuned; at a 3,000-token threshold the guard changes 48% of reads and all reads fall to 62.6% of their tokens, and at 12,000 it changes 8% and they fall to 87.2%.
+
+The saving varies by repository. In flask and requests, about half the changed files are large and the guard shows 77% to 78% of edited lines up front. In cobra and gin, edited code is more often hidden (52% and 54% shown), and with follow-ups those reads cost 57% and 61% of full.
+
 ## 6 Discussion, limitations and threats to validity
 
 The largest saving comes from refusing the all-or-nothing choice of whole-file packing. Most of a file's tokens sit in bodies unrelated to the task. A skeleton buys breadth at 18% to 25% of a file's tokens in five of six repositories, and query-matched bodies buy depth only where the task points. Better ranking helps too, but in Section 5.3 the packing change was worth more than the ranking change at every budget.
@@ -236,24 +276,41 @@ The largest saving comes from refusing the all-or-nothing choice of whole-file p
 - *Estimated tokens.* No BPE tokenizer was available offline, so all counts use 4 characters per token. Real tokenizers merge runs of whitespace, so indented code may cost fewer tokens than estimated. The bias applies to every method, but not necessarily equally.
 - *Small repositories.* Five of the six index fewer than 60 files on average. Monorepos with thousands of files are untested; retrieval will be harder there, and the advantage of skeletons may grow with file size.
 - *Uneven windows.* Hono's 150 test commits span four months; Express's span eleven years. Signals that depend on history density behave differently across these windows.
-- *Approximate parsing.* The parser is regular expressions plus brace and indentation matching, for four languages only. It can misplace a body; one such bug (TypeScript generics) was found and fixed during development.
+- *Approximate parsing.* The parser is regular expressions plus brace and indentation matching, benchmarked for four languages only. It can misplace a body; one such bug (TypeScript generics) was found and fixed during development.
 - *Tuning.* Weights come from a coarse grid over six repositories. Leave-one-out tuning keeps test repositories out of their own tuning, but the BM25F field weights were set by hand once and never tuned.
 
 **Where the ledger matters.** In an interactive Claude Code session, earlier tool results usually remain in the conversation prefix, where cache reads cost 0.1x the base input price on most models. The ledger's 15.6% saving applies mainly to stateless pipelines that rebuild context on every call.
+
+**When fewer tokens means a smaller bill.** In a cached agent loop, a token placed in the conversation is paid once as a cache write and again as a cache read on every later turn, while an extra tool call costs a whole turn: the cached prefix is read again and the call itself is output. Let S be the tokens a reduction keeps out of context, T the turns left in the session, E the extra calls it causes, P the cached prefix at that point, r the cache-read multiplier and o the output-to-input price ratio. With 5-minute caching, writes cost 1.25 times base input ([Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en)), so the reduction pays when
+
+$$S\,(1.25 + r\,T) > E\,(r\,P + o\,c)$$
+
+where c is the output tokens per extra call. Cache reads cost 0.1x base input on most models, 0.05x on Claude Opus 5.5 and Sonnet 5.5, and 0.025x on the Fable and Mythos 5.x models ([Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en)). For the read guard's measured means (S = 4,840, E = 0.79), with c = 60 output tokens at o = 5, the break-even prefix is:
+
+| Cache-read multiplier r | Session ends right after (T = 0) | T = 10 | T = 30 |
+| --- | --- | --- | --- |
+| 0.1 | 74k tokens | 135k | 258k |
+| 0.05 | 148k | 209k | 332k |
+| 0.025 | 295k | 357k | 480k |
+
+Below these prefix sizes the guard lowers the bill, above them it raises it. On these assumptions it is most likely to pay early in a session and on models with cheaper cache reads, where an extra turn costs less, and least likely near a full context window in a session about to end. The model leaves out two effects that Weinberger and Hozez found to dominate: changes in the agent's trajectory beyond the follow-up reads we count, and latency. Only a billed end-to-end run can settle them, which is why it heads the future work. The `context_for` savings in Section 5.4 face the same arithmetic. There the extra cost is one tool call that may replace several reads, which would make E negative; we have not measured how often it does.
+
+**Read guard threats.** The guard benchmark assumes the agent needs exactly the edited lines and follows the offsets it is given. An agent may need surrounding code that the view hides and the edit does not touch, which would raise follow-ups. It may also read files it never edits, where a skeleton is often all it needs, which would lower them. We have not measured either.
 
 **Relation to neural compressors.** Frugal Context does not compete with LLMLingua or LongCodeZip so much as precede them. It decides which code enters the prompt at zero model cost. A neural compressor could still run on the result, now over a smaller and more relevant input.
 
 ## 7 Conclusion and future work
 
-Classical methods go a long way. Identifier-aware BM25F, similar past commits, an import graph, skeletons and a ratio-greedy knapsack, all running in about 50 ms with no model, put the code a change needs into context with roughly a quarter of the tokens of whole-file retrieval. At a fixed budget they cover far more of it. Each component is old; what is new is combining them under a hard token budget and measuring the result in tokens.
+Classical methods go a long way. Identifier-aware BM25F, similar past commits, an import graph, skeletons and a ratio-greedy knapsack, all running in about 50 ms per benchmark task with no model, put the code a change needs into context with roughly a quarter of the tokens of whole-file retrieval. At a fixed budget they cover far more of it. Each component is old; what is new is combining them under a hard token budget and measuring the result in tokens. Applied to the agent's own file reads through a hook, the same skeletons need no cooperation from the agent and cut those reads by about a third. Whether that lowers the bill depends on cache pricing and on the extra turns it causes, and the cost model in Section 6 says where the line falls; a billed end-to-end test is the next step.
 
 Future work, in order of expected value:
 
-1. **End-to-end cost and success.** Run a coding agent with and without `context_for` on real issues and measure task success, input tokens and dollars.
-2. **Pseudo-relevance feedback.** Expand vague queries with terms from the top-ranked files (RM3-style), still model-free, to narrow the gap between commit messages and real issue text.
-3. **Symbol-level ranking.** Rank and pack individual definitions across files, not only bodies within chosen files.
-4. **A real tokenizer and larger repositories.** Re-measure budgets with a BPE tokenizer and on monorepos with thousands of files.
-5. **Adaptive skeleton share.** Let α vary per query: broad questions favour skeletons, pinpointed bugs favour bodies.
+1. **End-to-end billed cost and success.** Run Claude Code with and without ctx-holder on real issues and measure task success, billed cost and turns, following the paired, provider-billed protocol of Weinberger and Hozez.
+2. **A context-aware guard.** The break-even table depends on the prefix size, which a hook can estimate from the transcript. The guard could relax its threshold as the context grows.
+3. **Pseudo-relevance feedback.** Expand vague queries with terms from the top-ranked files (RM3-style), still model-free, to narrow the gap between commit messages and real issue text.
+4. **Symbol-level ranking.** Rank and pack individual definitions across files, not only bodies within chosen files.
+5. **A real tokenizer, larger repositories and more languages.** Re-measure budgets with a BPE tokenizer and on monorepos with thousands of files, and add import graphs and a benchmark for the brace languages added in this revision.
+6. **Adaptive skeleton share.** Let α vary per query: broad questions favour skeletons, pinpointed bugs favour bodies.
 
 ## References
 
@@ -281,3 +338,12 @@ Future work, in order of expected value:
 22. Anthropic. [Pricing: prompt caching](https://docs.anthropic.com/en/docs/about-claude/pricing). Documentation.
 23. SWE-Adept (2026). [Two-agent localisation and resolution with code skeletons](https://arxiv.org/html/2603.01327v1). arXiv.
 24. DiffContext. [Context compiler for LLM coding agents](https://mcpservers.org/servers/trakshan-mishra/diffcontext). MCP server listing.
+25. Lindenbauer, T., Slinko, I., Felder, L., Bogomolov, E. and Zharov, Y. (2025). [The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management](https://arxiv.org/abs/2508.21433). DL4C workshop.
+26. Wang, Y., et al. (2026). [SWE-Pruner: Self-Adaptive Context Pruning for Coding Agents](https://arxiv.org/abs/2601.16746). arXiv:2601.16746. Its successor, SWE-Pruner Pro (Wang et al., 2026b, [arXiv:2607.18213](https://arxiv.org/abs/2607.18213)), describes it as attaching a separate code classifier.
+27. Kovács, Á. (2026). [Squeez: Task-Conditioned Tool-Output Pruning for Coding Agents](https://arxiv.org/abs/2604.04979). arXiv:2604.04979.
+28. Weinberger, S. and Hozez, A. (2026). [Token Reduction Is Not Cost Reduction: An Empirical Study of End-to-End Efficiency in API-Based Coding Agents](https://arxiv.org/pdf/2607.12161). arXiv:2607.12161.
+29. Zhang, C. (2026). [Claude Context: Reduce Claude Code Token Usage with Milvus-Powered Code Retrieval](https://milvus.io/pt/blog/claude-context-reduce-claude-code-token-usage.md). Milvus blog (vendor benchmark).
+30. Serena. [Semantic code retrieval and editing toolkit for coding agents](https://github.com/dsyme/serena). GitHub repository.
+31. wmedia (2026). [Claude Code keeps rereading the same file: cut the repeated tokens](https://wmedia.es/en/tips/claude-code-rereading-same-file-tokens). Claude Code Hub tip #271.
+32. Claude Code hooks: `updatedToolOutput` for all tools, as summarised in [Scripps AI enablement guide: hooks](https://scripps-ai-enablement.github.io/sci-ai-enabler/guide/advanced/hooks.html), citing the Claude Code changelog (May 2026).
+33. Anthropic. [Pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en) (cache-read multipliers by model). Documentation, accessed 5 December 2026.

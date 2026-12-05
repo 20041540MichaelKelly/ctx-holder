@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-05)
+
+- Read guard: the first full read of a large source file returns a skeleton with real line numbers and the bodies that match your request; an unchanged re-read returns a one-line note. Benchmark: `npm run bench:readguard`.
+- No setup beyond installing: Claude is told about `context_for` in one sentence at session start (no `CLAUDE.md` edit), and the first session prints the one command for the status line.
+- Much faster on big repos: index cached on disk, incremental git history, background indexing at server start, memoised identifier splitting, BM25 postings lists, sparse PageRank. VS Code: 34 s per call before, about 5 s from a fresh process and 1 s in a running server.
+- Outlines and search for Java, Kotlin, C#, Rust, Swift, PHP, Scala and C/C++ (no import graph, not benchmarked).
+- Fixed: a one-line definition no longer takes the next definition's body.
+- Clear message when Node is older than 22.5.
+- Benchmark pinned to fixed revisions (`bench/revs.json`); published results reproduce.
+- Paper: read guard method and results, related work on agent context management, and a billed-cost model.
+
 ## 0.4.0 (2026-12-03)
 
 - Savings display that costs no tokens: a PostToolUse hook shows each `context_for` call's saving in the chat (`systemMessage`), an optional status line shows session and daily totals, and `ctx-holder savings` prints them in the terminal.

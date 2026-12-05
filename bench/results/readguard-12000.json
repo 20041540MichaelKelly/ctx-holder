@@ -1,0 +1,70 @@
+{
+  "threshold": 12000,
+  "affectedMeanFull": 16718.541666666668,
+  "affectedMeanToAll": 8682.5,
+  "affectedMeanView": 8003.25,
+  "fileReads": 1224,
+  "affectedShare": 0.0784313725490196,
+  "affectedTokenShare": 0.26691754456747013,
+  "task": {
+    "viewOverFull": 0.47870503059228153,
+    "medianViewOverFull": 0.49958513109857283,
+    "coveredMean": 0.6055810733703326,
+    "allCoveredShare": 0.4166666666666667,
+    "toAllOverFull": 0.5193335742501464,
+    "extraReadsMean": 1.1770833333333333
+  },
+  "blind": {
+    "viewOverFull": 0.30809729716258144,
+    "coveredMean": 0.24776362537607532,
+    "allCoveredShare": 0.10416666666666667,
+    "toAllOverFull": 0.3837200463557178,
+    "extraReadsMean": 2.0416666666666665
+  },
+  "allReadsTokenRatioFirstView": 0.8608572267703173,
+  "allReadsTokenRatioToAll": 0.8717016978828269,
+  "perRepo": {
+    "express": {
+      "reads": 189,
+      "affected": 0,
+      "viewOverFull": null,
+      "toAllOverFull": null,
+      "coveredMean": null
+    },
+    "flask": {
+      "reads": 250,
+      "affected": 50,
+      "viewOverFull": 0.47610214883529,
+      "toAllOverFull": 0.49517181081097644,
+      "coveredMean": 0.8231060920772593
+    },
+    "cobra": {
+      "reads": 211,
+      "affected": 45,
+      "viewOverFull": 0.4997042160399416,
+      "toAllOverFull": 0.5730536669754309,
+      "coveredMean": 0.37734396532642145
+    },
+    "hono": {
+      "reads": 195,
+      "affected": 1,
+      "viewOverFull": 0.027875495391192055,
+      "toAllOverFull": 0.1290911519793383,
+      "coveredMean": 0
+    },
+    "requests": {
+      "reads": 192,
+      "affected": 0,
+      "viewOverFull": null,
+      "toAllOverFull": null,
+      "coveredMean": null
+    },
+    "gin": {
+      "reads": 187,
+      "affected": 0,
+      "viewOverFull": null,
+      "toAllOverFull": null,
+      "coveredMean": null
+    }
+  }
+}

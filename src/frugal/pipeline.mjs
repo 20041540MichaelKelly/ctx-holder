@@ -2,7 +2,7 @@
 // signals, and pack the best context into a token budget.
 import { BM25F } from './bm25.mjs';
 import { parseFile } from './parse.mjs';
-import { codeTerms, plainTerms, termFreq } from './tokenize.mjs';
+import { codeTerms, codeTermFreq, plainTerms, termFreq } from './tokenize.mjs';
 import { buildImportGraph, personalizedPageRank } from './graph.mjs';
 import { unitize, packBudget, packWholeFiles } from './pack.mjs';
 
@@ -10,14 +10,20 @@ export const DEFAULT_WEIGHTS = { hist: 0.5, co: 0, graph: 0.5, prior: 0.4 }; // 
 const MIN_HISTORY = 20;
 const FIELDS = { path: { w: 2.0, b: 0.3 }, defs: { w: 1.5, b: 0.5 }, text: { w: 1.0, b: 0.75 } };
 
-/** Per-blob analysis, cacheable by content hash across snapshots. */
-export function analyzeBlob(path, text) {
+/**
+ * Per-blob analysis, cacheable by content hash across snapshots.
+ * lite: skip the plain-BM25 baseline terms (only the benchmark needs them).
+ * `info` ({lang, imports}) is all the import graph needs, so a cached analysis can drop
+ * `parsed` and `text` and reload them for the few files that get packed.
+ */
+export function analyzeBlob(path, text, { lite = false } = {}) {
   const parsed = parseFile(path, text);
   const defNames = parsed.defs.map((d) => d.name).join(' ');
   return {
     parsed,
-    tf: { path: termFreq(codeTerms(path)), defs: termFreq(codeTerms(defNames)), text: termFreq(codeTerms(text)) },
-    plain: termFreq(plainTerms(text)),
+    info: { lang: parsed.lang, imports: parsed.imports },
+    tf: { path: codeTermFreq(path), defs: codeTermFreq(defNames), text: codeTermFreq(text) },
+    plain: lite ? null : termFreq(plainTerms(text)),
     text,
   };
 }
@@ -33,21 +39,21 @@ export class RepoIndex {
    * @param {Map<string, ReturnType<typeof analyzeBlob>>} blobs path -> analysis
    * @param {{history?: import('./history.mjs').History, goModule?: string}} opts
    */
-  constructor(blobs, { history = null, goModule = null, touchedNow = null } = {}) {
+  constructor(blobs, { history = null, goModule = null, touchedNow = null, baselines = true } = {}) {
     this.blobs = blobs;
     this.history = history;
     this.touchedNow = touchedNow; // files with uncommitted changes: the most recent touches of all
     this.bm25f = new BM25F({ fields: FIELDS });
-    this.bm25 = new BM25F({ fields: { text: { w: 1, b: 0.75 } } });
-    this.bm25split = new BM25F({ fields: { text: { w: 1, b: 0.75 } } });
+    // The two single-field BM25 indexes are benchmark baselines; the live tool skips them.
+    this.bm25 = baselines ? new BM25F({ fields: { text: { w: 1, b: 0.75 } } }) : null;
+    this.bm25split = baselines ? new BM25F({ fields: { text: { w: 1, b: 0.75 } } }) : null;
     for (const [p, a] of blobs) {
       this.bm25f.add(p, a.tf);
-      this.bm25.add(p, { text: a.plain });
-      this.bm25split.add(p, { text: a.tf.text });
+      if (baselines) { this.bm25.add(p, { text: a.plain }); this.bm25split.add(p, { text: a.tf.text }); }
     }
-    this.bm25f.finalize(); this.bm25.finalize(); this.bm25split.finalize();
-    const parsedMap = new Map([...blobs].map(([p, a]) => [p, a.parsed]));
-    this.graph = buildImportGraph(parsedMap, goModule);
+    this.bm25f.finalize(); if (baselines) { this.bm25.finalize(); this.bm25split.finalize(); }
+    const infoMap = new Map([...blobs].map(([p, a]) => [p, a.info || a.parsed]));
+    this.graph = buildImportGraph(infoMap, goModule);
     this.units = new Map();
   }
 
@@ -64,8 +70,8 @@ export class RepoIndex {
     // Cold start: history signals need history. With a handful of commits they are noise.
     const hist = this.history && this.history.n >= MIN_HISTORY ? this.history : null;
     const sig = {
-      bm25: maxNorm(this.bm25.search(plainTerms(query))),
-      split: maxNorm(this.bm25split.search(q)),
+      bm25: this.bm25 ? maxNorm(this.bm25.search(plainTerms(query))) : new Map(),
+      split: this.bm25split ? maxNorm(this.bm25split.search(q)) : new Map(),
       text: maxNorm(this.bm25f.search(q)),
       hist: hist ? maxNorm(new Map([...hist.similarCommits(q)].filter(([p]) => this.blobs.has(p)))) : new Map(),
       prior: hist ? hist.prior(paths) : new Map(),

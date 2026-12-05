@@ -46,17 +46,18 @@ const wanted = {
   UserPromptSubmit: cmd('user-prompt-submit.mjs'),
   PreCompact: cmd('harvest.mjs'),
   SessionEnd: cmd('harvest.mjs'),
-  PostToolUse: cmd('savings.mjs'),
 };
-const MATCHERS = { PostToolUse: '^mcp__.*ctx-holder.*__context_for$' };
+// [event, matcher, script]: tool hooks need a matcher
+const TOOL_HOOKS = [['PostToolUse', '^mcp__.*ctx-holder.*__context_for$', 'savings.mjs'], ['PostToolUse', '^Read$', 'read-guard.mjs']];
 let changed = false;
-for (const [event, command] of Object.entries(wanted)) {
+const all = [...Object.entries(wanted).map(([e, c]) => [e, null, c]), ...TOOL_HOOKS.map(([e, m, f]) => [e, m, cmd(f)])];
+for (const [event, matcher, command] of all) {
   settings.hooks[event] ??= [];
   const present = settings.hooks[event].some((g) => (g.hooks || []).some((h) => h.command === command));
   if (!present) {
-    settings.hooks[event].push({ ...(MATCHERS[event] ? { matcher: MATCHERS[event] } : {}), hooks: [{ type: 'command', command, timeout: 10 }] });
+    settings.hooks[event].push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 10 }] });
     changed = true;
-    console.log(`+ hook ${event}`);
+    console.log(`+ hook ${event}${matcher ? ' ' + matcher : ''}`);
   }
 }
 if (!changed) console.log('Hooks already installed.');
@@ -68,6 +69,6 @@ else {
   console.log(`Updated ${settingsPath} (backup: settings.json.bak-ctx-holder)`);
 }
 console.log('\nOptional: show tokens saved in the Claude Code status bar (runs locally, costs no tokens):\n  node src/cli.mjs statusline install');
-console.log('\nNext: paste CLAUDE.md.snippet into your project CLAUDE.md, start `claude`, and ask it to call memory_stats.');
+console.log('\nNext: start `claude` in a git repo. Nothing else to set up.');
 console.log('Remove later with: node scripts/uninstall.mjs');
 console.log('\nIf ctx-holder saves you tokens, a star helps others find it: https://github.com/20041540MichaelKelly/ctx-holder');

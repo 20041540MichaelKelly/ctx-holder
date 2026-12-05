@@ -1,8 +1,8 @@
 {
   "name": "ctx-holder",
   "displayName": "ctx-holder",
-  "version": "0.4.0",
-  "description": "Token-efficient memory and model-free context selection for Claude Code: ranked project memory, file summaries, and a context_for tool that packs the most relevant code into a token budget using classical IR (no AI).",
+  "version": "0.5.0",
+  "description": "Spend fewer tokens in Claude Code with no AI involved: large files read as outlines, unchanged re-reads skipped, context_for packs the relevant code into a budget, plus project memory.",
   "author": {
     "name": "Michael Kelly",
     "url": "https://github.com/20041540MichaelKelly"

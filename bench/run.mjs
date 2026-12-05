@@ -29,6 +29,7 @@ const N_TEST = Number(process.env.N_TEST || 150);
 export const BUDGETS = [1000, 2000, 4000, 8000, 16000];
 export const HIST_GRID = [0, 0.25, 0.5, 1];
 
+const REVS = JSON.parse(readFileSync(join(HERE, 'revs.json'), 'utf8'));
 const SRC = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$/;
 const SKIP_DIR = /(^|\/)(node_modules|dist|build|vendor|third_party|\.git|coverage|docs?)\//;
 export const isTest = (p) => /(^|\/)(tests?|__tests__|spec|testdata|fixtures?)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(p) || /_test\.go$/.test(p) || /(^|\/)test_[^/]*\.py$|_test\.py$|(^|\/)conftest\.py$/.test(p);
@@ -112,7 +113,8 @@ const top = (m, n = 200) => Object.fromEntries([...m].sort((a, b) => b[1] - a[1]
 /** Walk a repo's history; call onTest(ctx) for each test commit with a fresh index. */
 function walk(repo, onTest) {
   const dir = join(CORPUS, repo);
-  const commits = readGitLog(dir);
+  // Pinned to the commit the published results ended at (bench/revs.json), so reruns see the same history.
+  const commits = readGitLog(dir, { rev: REVS[repo] || 'HEAD' });
   const tests = selectTests(commits);
   const h = new History({ isSource: isIndexed });
   const cache = new Map(); // sha\0path -> analysis

@@ -1,0 +1,70 @@
+{
+  "threshold": 3000,
+  "affectedMeanFull": 8079.856661045531,
+  "affectedMeanToAll": 4283.077571669477,
+  "affectedMeanView": 3805.028667790894,
+  "fileReads": 1224,
+  "affectedShare": 0.48447712418300654,
+  "affectedTokenShare": 0.7968303105029787,
+  "task": {
+    "viewOverFull": 0.47092774382194597,
+    "medianViewOverFull": 0.4965197215777262,
+    "coveredMean": 0.6496512222694525,
+    "allCoveredShare": 0.4806070826306914,
+    "toAllOverFull": 0.5300932617182404,
+    "extraReadsMean": 0.8330522765598651
+  },
+  "blind": {
+    "viewOverFull": 0.2823201369967368,
+    "coveredMean": 0.2314205984947482,
+    "allCoveredShare": 0.09106239460370995,
+    "toAllOverFull": 0.3884498226493341,
+    "extraReadsMean": 1.608768971332209
+  },
+  "allReadsTokenRatioFirstView": 0.5784191898311297,
+  "allReadsTokenRatioToAll": 0.6255640678275036,
+  "perRepo": {
+    "express": {
+      "reads": 189,
+      "affected": 98,
+      "viewOverFull": 0.4653649011471809,
+      "toAllOverFull": 0.5092780082987551,
+      "coveredMean": 0.6702546603056804
+    },
+    "flask": {
+      "reads": 250,
+      "affected": 177,
+      "viewOverFull": 0.473094027584763,
+      "toAllOverFull": 0.5024468031485246,
+      "coveredMean": 0.7310091202678128
+    },
+    "cobra": {
+      "reads": 211,
+      "affected": 132,
+      "viewOverFull": 0.47441354642628236,
+      "toAllOverFull": 0.602350362850704,
+      "coveredMean": 0.4723224604579388
+    },
+    "hono": {
+      "reads": 195,
+      "affected": 46,
+      "viewOverFull": 0.4397405691363107,
+      "toAllOverFull": 0.5156341691993729,
+      "coveredMean": 0.5570824706694271
+    },
+    "requests": {
+      "reads": 192,
+      "affected": 108,
+      "viewOverFull": 0.47037380559472497,
+      "toAllOverFull": 0.49378050014948455,
+      "coveredMean": 0.7752613705608409
+    },
+    "gin": {
+      "reads": 187,
+      "affected": 32,
+      "viewOverFull": 0.4833267275824023,
+      "toAllOverFull": 0.5694835731042388,
+      "coveredMean": 0.5771567923941645
+    }
+  }
+}

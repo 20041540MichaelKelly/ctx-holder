@@ -67,7 +67,8 @@ g('add', '.'); g('commit', '-qm', 'initial session and billing code');
 writeFileSync(join(dir, 'src', 'session.ts'), '// session handling\n' + execFileSync('cat', [join(dir, 'src', 'session.ts')]).toString());
 g('commit', '-qam', 'fix expired session token refresh');
 
-const fc = new FrugalContext(dir);
+const cacheDir = mkdtempSync(join(tmpdir(), 'ctxidx-'));
+const fc = new FrugalContext(dir, { cacheDir });
 const r1 = fc.contextFor('session token refresh fails after expiry', { budget: 400 });
 assert.equal(r1.ranking[0][0], 'src/session.ts', 'most relevant file ranks first');
 assert.ok(r1.tokens <= 400);
@@ -79,9 +80,23 @@ console.log('frugal tests passed');
 
 // body-level ledger: a larger budget re-packs the same file with more bodies, so the block
 // differs, but bodies already sent must come back as references, not as code
-const fc2 = new FrugalContext(dir);
+const fc2 = new FrugalContext(dir, { cacheDir });
 fc2.contextFor('session token refresh fails after expiry', { budget: 150 });
 const r3 = fc2.contextFor('session token refresh fails after expiry', { budget: 400 });
 assert.ok(/body of \S+ unchanged since context_for call #1|identical to what context_for call #1/.test(r3.text), r3.text);
 assert.ok(r3.reused > 0);
 console.log('ledger tests passed');
+
+// disk cache: a new instance loads the saved index and gives the same answer
+const { readdirSync } = await import('node:fs');
+assert.equal(readdirSync(cacheDir).filter((f) => f.endsWith('.v8')).length, 1, 'index saved to disk');
+const fc3 = new FrugalContext(dir, { cacheDir });
+assert.ok(fc3.cache.size >= 3, 'index loaded from disk');
+assert.deepEqual(fc3.contextFor('session token refresh fails after expiry', { budget: 400 }).ranking.map((r) => r[0]), r1.ranking.map((r) => r[0]));
+// new commit: history is read incrementally
+writeFileSync(join(dir, 'src', 'billing.ts'), '// billing\n' + execFileSync('cat', [join(dir, 'src', 'billing.ts')]).toString());
+g('commit', '-qam', 'billing tweak');
+fc3.index();
+assert.equal(fc3.commits.length, 3);
+assert.equal(fc3.commits.at(-1).subject, 'billing tweak');
+console.log('cache tests passed');

@@ -69,26 +69,51 @@ export function buildImportGraph(parsed, goModule = null) {
   return adj;
 }
 
+const CSR = new WeakMap(); // adjacency -> compressed sparse rows, built once per graph
+
+function csr(adj) {
+  let g = CSR.get(adj);
+  if (g) return g;
+  const ids = new Map(), names = [];
+  const id = (k) => { let i = ids.get(k); if (i === undefined) { i = names.length; ids.set(k, i); names.push(k); } return i; };
+  for (const [k, row] of adj) { id(k); for (const j of row.keys()) id(j); }
+  const n = names.length, start = new Int32Array(n + 1), deg = new Float64Array(n);
+  for (const [k, row] of adj) { let s = 0; for (const w of row.values()) s += w; deg[ids.get(k)] = s; start[ids.get(k) + 1] = row.size; }
+  for (let i = 0; i < n; i++) start[i + 1] += start[i];
+  const to = new Int32Array(start[n]), wt = new Float64Array(start[n]);
+  for (const [k, row] of adj) { let o = start[ids.get(k)]; for (const [j, w] of row) { to[o] = ids.get(j); wt[o++] = w; } }
+  g = { ids, names, n, start, deg, to, wt };
+  CSR.set(adj, g);
+  return g;
+}
+
 /** Personalised PageRank with restart probability alpha toward the seed distribution. */
 export function personalizedPageRank(adj, seeds, { alpha = 0.25, iters = 25 } = {}) {
   let total = 0;
   for (const v of seeds.values()) total += v;
   if (total <= 0) return new Map();
-  const p = new Map([...seeds].map(([k, v]) => [k, v / total]));
-  const out = new Map();
-  for (const [k, row] of adj) { let s = 0; for (const w of row.values()) s += w; out.set(k, s); }
-  let r = new Map(p);
+  const g = csr(adj);
+  // seeds outside the graph keep their restart mass but never spread it
+  const extra = [...seeds.keys()].filter((k) => !g.ids.has(k));
+  const n = g.n + extra.length;
+  const p = new Float64Array(n);
+  extra.forEach((k, i) => g.ids.set(k, g.n + i)); // temporary ids
+  for (const [k, v] of seeds) p[g.ids.get(k)] = v / total;
+  let r = Float64Array.from(p), next = new Float64Array(n);
   for (let it = 0; it < iters; it++) {
-    const next = new Map();
-    for (const [k, v] of p) next.set(k, alpha * v);
     let dangling = 0;
-    for (const [k, v] of r) {
-      const row = adj.get(k), deg = out.get(k);
-      if (!row || !deg) { dangling += v; continue; }
-      for (const [j, w] of row) next.set(j, (next.get(j) || 0) + (1 - alpha) * v * (w / deg));
+    for (let i = 0; i < n; i++) next[i] = alpha * p[i];
+    for (let i = 0; i < n; i++) {
+      const v = r[i]; if (!v) continue;
+      const d = i < g.n ? g.deg[i] : 0;
+      if (!d) { dangling += v; continue; }
+      for (let o = g.start[i], e = g.start[i + 1]; o < e; o++) next[g.to[o]] += (1 - alpha) * v * (g.wt[o] / d);
     }
-    if (dangling) for (const [k, v] of p) next.set(k, (next.get(k) || 0) + (1 - alpha) * dangling * v);
-    r = next;
+    if (dangling) for (let i = 0; i < n; i++) if (p[i]) next[i] += (1 - alpha) * dangling * p[i];
+    [r, next] = [next, r];
   }
-  return r;
+  for (const k of extra) g.ids.delete(k);
+  const out = new Map();
+  for (let i = 0; i < n; i++) if (r[i]) out.set(i < g.n ? g.names[i] : extra[i - g.n], r[i]);
+  return out;
 }

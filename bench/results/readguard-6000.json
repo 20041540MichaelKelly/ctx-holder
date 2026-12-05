@@ -1,0 +1,70 @@
+{
+  "threshold": 6000,
+  "affectedMeanFull": 10023.712820512821,
+  "affectedMeanToAll": 5183.471794871795,
+  "affectedMeanView": 4785.110256410257,
+  "fileReads": 1224,
+  "affectedShare": 0.31862745098039214,
+  "affectedTokenShare": 0.6501307662807595,
+  "task": {
+    "viewOverFull": 0.47737902532661014,
+    "medianViewOverFull": 0.49779179810725555,
+    "coveredMean": 0.7002870523213983,
+    "allCoveredShare": 0.5358974358974359,
+    "toAllOverFull": 0.5171209398840902,
+    "extraReadsMean": 0.7871794871794872
+  },
+  "blind": {
+    "viewOverFull": 0.28432706239153926,
+    "coveredMean": 0.2467603791434596,
+    "allCoveredShare": 0.09230769230769231,
+    "toAllOverFull": 0.3701555900265217,
+    "extraReadsMean": 1.646153846153846
+  },
+  "allReadsTokenRatioFirstView": 0.6602280252611916,
+  "allReadsTokenRatioToAll": 0.6860654666259106,
+  "perRepo": {
+    "express": {
+      "reads": 189,
+      "affected": 53,
+      "viewOverFull": 0.47121343019267586,
+      "toAllOverFull": 0.4885206754130921,
+      "coveredMean": 0.7997141223556318
+    },
+    "flask": {
+      "reads": 250,
+      "affected": 126,
+      "viewOverFull": 0.47447327150158786,
+      "toAllOverFull": 0.5011046189600811,
+      "coveredMean": 0.7662932470196314
+    },
+    "cobra": {
+      "reads": 211,
+      "affected": 95,
+      "viewOverFull": 0.495384322099989,
+      "toAllOverFull": 0.5689607696262591,
+      "coveredMean": 0.5199734131138443
+    },
+    "hono": {
+      "reads": 195,
+      "affected": 8,
+      "viewOverFull": 0.34920903715620283,
+      "toAllOverFull": 0.41240139423958905,
+      "coveredMean": 0.5520833333333334
+    },
+    "requests": {
+      "reads": 192,
+      "affected": 93,
+      "viewOverFull": 0.47169358064063743,
+      "toAllOverFull": 0.49141159421795383,
+      "coveredMean": 0.776862872878053
+    },
+    "gin": {
+      "reads": 187,
+      "affected": 15,
+      "viewOverFull": 0.49314056124573236,
+      "toAllOverFull": 0.6079919227246232,
+      "coveredMean": 0.5407843137254902
+    }
+  }
+}

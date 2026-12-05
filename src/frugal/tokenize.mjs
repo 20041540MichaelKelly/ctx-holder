@@ -42,21 +42,40 @@ const IDENT = /[A-Za-z_$][A-Za-z0-9_$]*/g;
  * Code-aware terms: each identifier contributes its whole (lower-cased) form when it has
  * several parts, plus each stemmed part. Stop words and 1-char terms are dropped.
  */
+const MEMO = new Map(); // identifier -> its terms; identifiers repeat a lot, so this is most of the speed-up
+const MEMO_MAX = 500_000;
+
+function identTerms(id) {
+  let t = MEMO.get(id);
+  if (t) return t;
+  t = [];
+  const parts = splitIdentifier(id);
+  if (parts.length > 1) {
+    const whole = parts.join('');
+    if (whole.length > 2 && !STOP.has(whole)) t.push(whole);
+  }
+  for (const p of parts) {
+    if (p.length < 2 || STOP.has(p)) continue;
+    t.push(stem(p));
+  }
+  if (MEMO.size >= MEMO_MAX) MEMO.clear();
+  MEMO.set(id, t);
+  return t;
+}
+
 export function codeTerms(text) {
   const out = [];
   const ids = String(text || '').match(IDENT) || [];
-  for (const id of ids) {
-    const parts = splitIdentifier(id);
-    if (parts.length > 1) {
-      const whole = parts.join('');
-      if (whole.length > 2 && !STOP.has(whole)) out.push(whole);
-    }
-    for (const p of parts) {
-      if (p.length < 2 || STOP.has(p)) continue;
-      out.push(stem(p));
-    }
-  }
+  for (const id of ids) for (const t of identTerms(id)) out.push(t);
   return out;
+}
+
+/** Term frequencies straight from text, without building the intermediate term list. */
+export function codeTermFreq(text) {
+  const m = new Map();
+  const ids = String(text || '').match(IDENT) || [];
+  for (const id of ids) for (const t of identTerms(id)) m.set(t, (m.get(t) || 0) + 1);
+  return m;
 }
 
 /** The deliberately plain tokenizer used by SWE-bench-style BM25 baselines. */

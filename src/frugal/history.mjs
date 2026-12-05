@@ -30,7 +30,7 @@ export function readGitLog(repoDir, { maxCommits = 20000, rev = 'HEAD' } = {}) {
 
 /**
  * Incremental history model. Feed commits in order with add(); query at any point.
- * Large commits (> maxFiles files) are ignored for co-change, as in ROSE.
+ * Large commits (> maxFiles files) are ignored for co-change.
  */
 export class History {
   constructor({ maxFiles = 20, decay = 0.995, isSource = () => true } = {}) {

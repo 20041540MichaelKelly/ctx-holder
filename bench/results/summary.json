@@ -350,7 +350,7 @@
       "frugalPrune": {
         "fileRecall": 0.7240000000000002,
         "evidenceRecall": 0.5987018281472838,
-        "tokens": 3906.027777777778,
+        "tokens": 3906.0344444444445,
         "perRepo": {
           "express": {
             "fr": 0.8620000000000001,
@@ -476,7 +476,7 @@
       "frugalPrune": {
         "fileRecall": 0.823685185185185,
         "evidenceRecall": 0.74113069226025,
-        "tokens": 7832.137777777778,
+        "tokens": 7832.124444444445,
         "perRepo": {
           "express": {
             "fr": 0.931111111111111,
@@ -571,7 +571,7 @@
       "frugal": {
         "fileRecall": 0.9230740740740739,
         "evidenceRecall": 0.8676919516461453,
-        "tokens": 15683.17888888889,
+        "tokens": 15683.181111111111,
         "perRepo": {
           "express": {
             "fr": 0.967777777777778,

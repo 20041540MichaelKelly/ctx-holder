@@ -12,6 +12,7 @@ export class BM25F {
     this.k1 = k1;
     this.docs = new Map(); // id -> { tf: {field: Map}, len: {field: n} }
     this.df = new Map();
+    this.postings = new Map(); // term -> [doc ids]: search scores only documents that contain a query term
     this.avg = {};
   }
 
@@ -22,12 +23,13 @@ export class BM25F {
       let n = 0; for (const v of m.values()) n += v;
       len[f] = n;
     }
-    this.docs.set(id, { tf: fieldTfs, len });
+    this.docs.set(id, { id, tf: fieldTfs, len });
   }
 
   /** Compute document frequencies and average field lengths. Call after all add()s. */
   finalize() {
     this.df.clear();
+    this.postings.clear();
     const sums = {};
     for (const f of Object.keys(this.fields)) sums[f] = 0;
     for (const d of this.docs.values()) {
@@ -37,7 +39,11 @@ export class BM25F {
         const m = d.tf[f];
         if (m) for (const t of m.keys()) seen.add(t);
       }
-      for (const t of seen) this.df.set(t, (this.df.get(t) || 0) + 1);
+      for (const t of seen) {
+        this.df.set(t, (this.df.get(t) || 0) + 1);
+        let l = this.postings.get(t); if (!l) this.postings.set(t, (l = []));
+        l.push(d.id);
+      }
     }
     const N = this.docs.size || 1;
     for (const f of Object.keys(this.fields)) this.avg[f] = sums[f] / N || 1;
@@ -68,8 +74,10 @@ export class BM25F {
     const q = [...new Set(qterms)].filter((t) => this.df.has(t));
     const out = new Map();
     if (!q.length) return out;
-    for (const [id, d] of this.docs) {
-      const s = this.scoreDoc(d, q);
+    const cand = new Set();
+    for (const t of q) for (const id of this.postings.get(t) || []) cand.add(id);
+    for (const id of cand) {
+      const s = this.scoreDoc(this.docs.get(id), q);
       if (s > 0) out.set(id, s);
     }
     return out;
