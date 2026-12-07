@@ -19,7 +19,7 @@ const positional = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !V
 const HELP = `ctx-holder: spend fewer tokens in Claude Code
 
 Context (no AI involved):
-  ctx-holder context "<task>" [--budget 4000] [--this-repo | --repos ../a,../b]   most relevant code for a task, packed into a token budget
+  ctx-holder context "<task>" [--budget N] [--this-repo | --repos ../a,../b]   most relevant code for a task (stops early unless --budget)
 
 Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
@@ -56,7 +56,7 @@ async function main() {
   switch (cmd) {
     case 'context': {
       const task = positional.join(' ');
-      if (!task) { console.error('usage: ctx-holder context "<task>" [--budget 4000]'); process.exit(1); }
+      if (!task) { console.error('usage: ctx-holder context "<task>" [--budget N]'); process.exit(1); }
       const { execFileSync } = await import('node:child_process');
       let root;
       try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
@@ -64,7 +64,7 @@ async function main() {
       const { projectContext, reposArg } = await import('./frugal/session.mjs');
       const t0 = Date.now();
       const only = argv.includes('--this-repo') ? [] : flag('--repos', null)?.split(',');
-      const r = projectContext(root).contextFor(task, { budget: Number(flag('--budget', 4000)), repos: reposArg(root, only) });
+      const r = projectContext(root).contextFor(task, { budget: Number(flag('--budget', 0)) || null, repos: reposArg(root, only) });
       process.stdout.write(r.text + '\n');
       process.stderr.write(`\n[ctx-holder] ${r.files.length} files, ~${r.sent} tokens instead of ~${r.baseline} for the whole files (${Math.round(100 * (1 - r.sent / Math.max(r.baseline, 1)))}% fewer), ${Date.now() - t0} ms. Use it inside Claude Code: ${REPO}\n`);
       return;

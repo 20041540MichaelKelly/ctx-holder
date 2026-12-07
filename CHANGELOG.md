@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 (2026-12-07)
+
+- `context_for` stops when more code would add little, instead of always filling 4,000 tokens: a stopping rule from ranked-list truncation research, with 8,000 tokens as the ceiling. On the 900-commit benchmark, with the setting chosen on held-out repos, it kept the same coverage of edited code (59.5% vs 59.9%, within noise) with 9% fewer tokens on average. `token_budget` (or `--budget`, or `CTX_HOLDER_BUDGET`) still gives a fixed size.
+- Tested and not shipped: pseudo-relevance feedback (RM3-style query expansion) lowered Recall@5 by 2.4 points in all six repos; a score-spread difficulty predictor (NQC) did not predict which tasks were hard. Both are reported in the paper.
+- New benchmark `bench/adaptive.mjs` / `bench/adaptive-report.mjs`; paper sections 3.11 and 5.9.
+- End-to-end test: the stand-in model now waits like a real one before a step that depends on Claude Code's transcript, and `context_for` is called once without a budget.
+
 ## 0.9.0 (2026-12-07)
 
 - `context_for` searches every repo the CLI works in, not just this one: repos Claude reads, edits, searches or `cd`s into (from Claude Code's own transcripts, so no per-tool-call hook), `--add-dir` / `/add-dir` folders, `permissions.additionalDirectories` and `CTX_HOLDER_REPOS`. Optional `repos` argument; `ctx-holder repos` lists them.

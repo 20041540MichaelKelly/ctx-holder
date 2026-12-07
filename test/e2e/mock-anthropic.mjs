@@ -45,7 +45,9 @@ export function startMock(script, { log = () => {} } = {}) {
       if (!main) { if (body.stream === false) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msg_side', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })); } return reply(res, { text: 'ok' }, body.model); }
       const step = script[i] ?? { text: 'done' };
       i++;
-      reply(res, step, body.model || 'claude-sonnet-5-5');
+      // A real model takes seconds per turn; `delayMs` gives Claude Code that time (e.g. to
+      // flush its transcript) where a step depends on what happened in the turn before.
+      setTimeout(() => reply(res, step, body.model || 'claude-sonnet-5-5'), step.delayMs || 0);
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {

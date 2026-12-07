@@ -154,7 +154,7 @@ export function packBudget(files, budget, opts = {}) {
   return res;
 }
 
-function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = null, prune = null } = {}) {
+function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = null, prune = null, minDensity = 0 } = {}) {
   const order = [];
   const st = files.map((f) => {
     const skelText = renderFile(f.unit, new Set());
@@ -188,7 +188,9 @@ function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = nul
         }
       }
     }
-    if (!best) break;
+    // Ranked-list truncation: stop when even the best remaining piece is worth less than
+    // minDensity (relevance per token, where the top file's relevance is 1).
+    if (!best || best.r < minDensity) break;
     const s = st[best.i];
     if (best.kind !== 'chunk') {
       s.picked = true; left -= s.skelCost;

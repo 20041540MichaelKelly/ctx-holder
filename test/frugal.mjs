@@ -46,6 +46,19 @@ const res = packBudget(files, 80);
 assert.ok(res.tokens <= 80, `packed ${res.tokens} tokens into a budget of 80`);
 assert.ok(res.text.includes('this.routes.push(r)'), 'matching body expanded');
 
+// adaptive stop: a strong file and a long, barely relevant one. With no stopping rule the packer
+// spends the budget on the weak file too; with one it stops after the strong file.
+const weakSrc = Array.from({ length: 40 }, (_, i) => `export function helper${i}(x: number) {\n  const y = x * ${i}\n  return y + ${i}\n}\n`).join('\n');
+const weak = unitize(parseFile('src/weak.ts', weakSrc));
+const two = [files[0], { path: 'src/weak.ts', p: 0.01, unit: weak, chunkScores: weak.chunks.map(() => 1) }];
+const fill = packBudget(two, 3000);
+const stop = packBudget(two, 3000, { minDensity: 2e-4 });
+assert.ok(fill.files.includes('src/weak.ts'), 'fixed budget fills with the weak file');
+assert.deepEqual(stop.files, ['src/hono.ts'], 'stopping rule leaves the weak file out');
+assert.ok(stop.tokens < fill.tokens && stop.text.includes('this.routes.push(r)'));
+assert.deepEqual(packBudget(two, 3000, { minDensity: 0 }).text, fill.text, 'minDensity 0 is the old behaviour');
+assert.ok(packBudget(two, 60, { minDensity: 2e-4 }).tokens <= 60, 'the cap still holds');
+
 // gzip information: a repeated line adds fewer bytes than a novel one
 const win = 'import { a } from "./a"\nimport { b } from "./b"\n';
 assert.ok(lineInfo(win, 'import { a } from "./a"') < lineInfo(win, 'const total = prices.reduce((s, x) => s + x.amount, 0)'));
@@ -75,6 +88,9 @@ assert.ok(r1.tokens <= 400);
 assert.ok(r1.text.includes('refreshSession'));
 const r2 = fc.contextFor('session token refresh fails after expiry', { budget: 400 });
 assert.ok(r2.reused > 0 && r2.text.includes('unchanged'), 'second call references instead of resending');
+// no budget: the adaptive default answers without filling the 8,000-token cap on a tiny repo
+const ra = new FrugalContext(dir, { cacheDir }).contextFor('session token refresh fails after expiry');
+assert.ok(ra.tokens < 8000 && ra.text.includes('refreshSession') && !/budget \d/.test(ra.text.split('\n')[0]), ra.text.split('\n')[0]);
 
 console.log('frugal tests passed');
 

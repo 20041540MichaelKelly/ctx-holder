@@ -61,7 +61,7 @@ Once installed, it works on its own. Three things happen:
 
 **2. Unchanged files aren't sent twice.** If Claude re-reads a file it already has and the file hasn't changed, it gets a one-line note instead of the whole file. Claude Code itself stopped doing this in v2.1.317. If Claude reads it once more, it gets the file, so it can never get stuck. Compaction and `/clear` reset this.
 
-**3. `context_for` finds the code for a task.** Claude is told about it at the start of each session in one sentence. It returns the most relevant files as **skeletons** with only the matching bodies expanded, within a token budget (default 4,000). You can also ask for it:
+**3. `context_for` finds the code for a task.** Claude is told about it at the start of each session in one sentence. It returns the most relevant files as **skeletons** with only the matching bodies expanded, and stops once more code would add little: a pinpointed bug gets a few hundred tokens, a broad change several thousand (at most 8,000). Pass `token_budget` for a fixed size. You can also ask for it:
 
 > Use context_for to find the code for: login fails when the session token expires
 
@@ -185,6 +185,8 @@ Honest caveats: tokens are estimated at 4 characters per token. The task descrip
 | Tokens including follow-up reads of every hidden edited body | 100% | **51%** (0.8 extra reads per file) |
 | All file reads together | 100% | **68%** |
 
+**Stopping early** (same 900 commits; each repo's setting chosen on the other five): instead of always filling 4,000 tokens, `context_for` stops when the next piece of code is worth too little per token. It kept the same share of edited code in context (59.5% against 59.9%, within noise) with **9% fewer tokens** on average, spending under 770 tokens on a tenth of tasks and over 6,800 on another tenth. Expanding the query with words from the top results (pseudo-relevance feedback) was also tested; it made ranking worse, so it isn't used. Details in the [paper](docs/PAPER.md), section 5.9.
+
 ## Memory tools
 
 ctx-holder also keeps long-term memory per project (the nearest git root), in SQLite at `~/.ctx-holder/memory.db`.
@@ -222,6 +224,7 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_REPOS` | unset | Extra repo paths to always search (`:`-separated) |
 | `CTX_HOLDER_MAX_REPOS` | 6 | Most other repos searched |
 | `CTX_HOLDER_REPO_DAYS` | 14 | How far back to look for repos the CLI used |
+| `CTX_HOLDER_BUDGET` | unset | A fixed size for every `context_for` answer, instead of stopping early |
 | `CTX_HOLDER_REPO_GATE` | 1 | How much better another repo must match to join a search; higher is stricter |
 | `CTX_HOLDER_MAX_REPO_FILES` | 30000 | Bigger repos are not indexed |
 </details>
@@ -230,7 +233,7 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 <summary>Command line</summary>
 
 ```bash
-node src/cli.mjs context "<task>" [--budget 4000]   # packed context for the current repo
+node src/cli.mjs context "<task>" [--budget N]      # packed context for the current repo
 node src/cli.mjs stats | recent | brief | recall "<query>"
 node src/cli.mjs add decision 8 "We use pnpm, not npm"
 node src/cli.mjs forget 12

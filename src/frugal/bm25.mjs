@@ -55,6 +55,20 @@ export class BM25F {
     return Math.log(1 + (N - n + 0.5) / (n + 0.5));
   }
 
+  /** Weighted query: [[term, weight], ...] (e.g. from pseudo-relevance feedback). */
+  searchWeighted(weighted) {
+    const out = new Map();
+    const cand = new Set();
+    for (const [t] of weighted) for (const id of this.postings.get(t) || []) cand.add(id);
+    for (const id of cand) {
+      const d = this.docs.get(id);
+      let s = 0;
+      for (const [t, wq] of weighted) s += wq * this.scoreDoc(d, [t]);
+      if (s > 0) out.set(id, s);
+    }
+    return out;
+  }
+
   scoreDoc(d, qterms) {
     let s = 0;
     for (const t of qterms) {

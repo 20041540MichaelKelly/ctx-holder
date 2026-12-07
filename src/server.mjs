@@ -23,7 +23,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         task: { type: 'string', description: 'The task in plain words.' },
-        token_budget: { type: 'integer', default: 4000 },
+        token_budget: { type: 'integer', description: 'Fixed size. Omit: stops when more code would add little (max 8000).' },
         dedupe: { type: 'boolean', default: true },
         repos: { type: 'array', items: { type: 'string' }, description: 'Other repo paths to search too. Default: repos this session has worked in. [] = this repo only.' },
       },
@@ -67,7 +67,7 @@ function callTool(name, a = {}) {
   switch (name) {
     case 'context_for': {
       if (!frugal) frugal = projectContext(store.project);
-      const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || 4000, dedupe: a.dedupe !== false, repos: reposArg(store.project, a.repos) });
+      const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || null, dedupe: a.dedupe !== false, repos: reposArg(store.project, a.repos) });
       // Logged locally for the savings display (hook, status line, CLI); nothing extra goes to the model.
       try { store.recordSaving({ used: r.sent, baseline: r.baseline }); } catch (e) { log('savings log:', e.message); }
       return r.text;
@@ -121,7 +121,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.9.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.10.0' },
         instructions:
           'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
           'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',

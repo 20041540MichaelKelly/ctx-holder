@@ -15,6 +15,10 @@ import { estimateTokens } from './tokenize.mjs';
 import { renderFile, KEEP_LINES } from './pack.mjs';
 
 // Tuned on 900 commits from 6 repositories (bench/results/ranking.json, "globalWeights").
+// Adaptive budget (ranked-list truncation). Chosen leave-one-repo-out on the 900-commit benchmark:
+// four of six folds picked this pair (a fifth λ = 1.8e-4); see bench/adaptive-report.mjs, PAPER.md §5.9.
+export const AUTO_CAP = 8000;
+export const STOP_DENSITY = 2e-4;
 export const TUNED_WEIGHTS = { hist: 0.5, co: 0, graph: 0.5, prior: 0.4 };
 
 const SRC = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$|\.(java|kt|kts|cs|rs|swift|php|scala|c|cc|cpp|cxx|h|hh|hpp)$/;
@@ -207,13 +211,18 @@ export class FrugalContext {
   }
 
   /**
-   * Context for a task description, packed into `budget` tokens.
+   * Context for a task description.
+   * budget: a number fills that many tokens, as before. Left out (the default), it stops when the
+   *   next piece of code is worth less than STOP_DENSITY of the top file's relevance per token,
+   *   with AUTO_CAP as the ceiling, so easy tasks get less and broad ones more (PAPER.md §3.11).
    * dedupe: replace skeletons/bodies already sent in this session with references.
    */
-  contextFor(query, { budget = 4000, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES }, repos = null } = {}) {
+  contextFor(query, { budget = null, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES }, repos = null } = {}) {
     const idx = this.index(repos);
     const ranking = idx.rank(query, TUNED_WEIGHTS);
-    const res = idx.pack(query, ranking, budget, { topK, prune });
+    const fixed = Number(budget || process.env.CTX_HOLDER_BUDGET) || 0;
+    const cap = fixed || AUTO_CAP;
+    const res = idx.pack(query, ranking, cap, { topK, prune, minDensity: fixed ? 0 : STOP_DENSITY });
     const call = this.ledger.next();
     const parts = [];
     let reused = 0;
@@ -240,7 +249,8 @@ export class FrugalContext {
       if (dedupe) this.ledger.mark(key, call);
     }
     const text = parts.join('\n\n');
-    const header = `Frugal Context #${call} · budget ${budget} · ~${estimateTokens(text)} tokens · ${res.picks.length} files` +
+    const header = `Frugal Context #${call} · ~${estimateTokens(text)} tokens · ${res.picks.length} files` +
+      (fixed ? ` · budget ${fixed}` : res.tokens < cap * 0.9 ? ' · stopped where more code would add little (ask with token_budget for more)' : ` · cap ${cap}`) +
       (this.lastRepos.length ? ` · searched ${this.lastRepos.length + 1} repos (this one, ${this.lastRepos.map((p) => p.replace(/\/$/, '')).join(', ')})` : '') +
       (reused ? ` · ~${reused} tokens skipped as already sent` : '') +
       `\nLines shown as "⋯ n lines" are elided bodies; read the file (or ask a narrower question) if you need one.`;

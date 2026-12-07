@@ -43,9 +43,9 @@ const script = [
   { tool: 'Read', input: { file_path: BIG } },     // 3: full read after the edit -> whole file
   { tool: 'Read', input: { file_path: SMALL } },   // 4: small file -> full text
   { tool: 'Read', input: { file_path: SMALL } },   // 5: unchanged re-read -> one-line note
-  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'retry backoff delay too short', token_budget: 800 } },
+  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'retry backoff delay too short' } }, // 6: default size: stops early
   { tool: 'Read', input: { file_path: join(api, 'src', 'routes.js') } },   // 7: Claude works in another repo
-  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'invoice total wrong when the tax rate applies', token_budget: 800 } },
+  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'invoice total wrong when the tax rate applies', token_budget: 800 }, delayMs: 1500 },
   { text: 'All done.' },
 ];
 const mock = await startMock(script, { log: verbose ? (m) => console.error('[mock]', m) : undefined });
@@ -109,6 +109,7 @@ assert.ok(results[2].length >= big.length * 0.9, 'a full read after the edit ret
 assert.ok(!/unchanged/.test(results[3]), 'first read of the small file is untouched');
 assert.match(results[4], /unchanged since you read it/, 'unchanged re-read becomes a note');
 assert.match(results[5], /Frugal Context/, 'context_for answers through the plugin MCP server');
+assert.match(results[5], /stopped where more code would add little/, 'with no budget it stops early: ' + results[5]?.split('\n')[0]);
 assert.ok(!report.systemMessages.some((m) => /locked|error/i.test(m)), 'no hook errors');
 assert.match(results[7], /### \.\.\/api\/src\/invoice\.js/, 'context_for searched the other repo the session used: ' + results[7]?.slice(0, 300));
 assert.match(results[7], /searched 2 repos/);
