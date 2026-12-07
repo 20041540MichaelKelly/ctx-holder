@@ -247,6 +247,24 @@ node src/cli.mjs doctor                             # checks Node, git and Claud
 ```
 </details>
 
+## Does it lower your bill? Measure it
+
+Everything above counts tokens offline. Whether ctx-holder makes a real Claude Code session cheaper, without solving fewer tasks, needs paid runs, and it hasn't been measured yet. `bench/agent/ab.mjs` does it on your own API key:
+
+- **144 real bug fixes** (106 from click, 26 from jinja, 6 from requests, 3 each from flask and markupsafe; `--limit` mixes repos evenly). In each one, the commit's new tests fail on the code before the fix and pass after it (the SWE-bench recipe), checked again on your machine before anything is spent.
+- **Two arms, same prompt and model:** plain Claude Code, and Claude Code with ctx-holder. Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
+- **Scored by the hidden tests**, priced from the API's own usage numbers, compared task by task with confidence intervals.
+
+```bash
+pip install pytest flask requests            # test dependencies for all five repos
+export ANTHROPIC_API_KEY=sk-ant-...          # billed at API prices
+node bench/agent/ab.mjs --limit 10 --repeats 1           # about 20 runs: see what one costs
+node bench/agent/ab.mjs --limit 30 --repeats 2 --max-usd 60   # the full comparison (resumes)
+node bench/agent/ab.mjs --report
+```
+
+It stops starting runs at `--max-usd` (default $30) and caps each run at `--max-usd-per-run` (default $3). I haven't been able to measure what a run costs; a guess for Sonnet is $0.10 to $0.60. Runs may only edit files, search and run Python unless you pass `--bypass`. Python can still do anything, so use a VM or container if that matters. The analysis is fixed in advance in the [paper](docs/PAPER.md), section 8. Please share your `report.md` in an issue, whichever way it comes out.
+
 ## Reproduce the benchmark
 
 ```bash

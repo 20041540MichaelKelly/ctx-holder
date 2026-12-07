@@ -22,6 +22,7 @@
     "bench:readguard": "node --no-warnings bench/readguard.mjs 6000",
     "bench:billed": "node --no-warnings bench/billed.mjs",
     "test:e2e": "node --no-warnings test/e2e/run.mjs",
+    "bench:agent": "node --no-warnings bench/agent/ab.mjs",
     "bench:adaptive": "node --no-warnings bench/adaptive.mjs && node --no-warnings bench/adaptive-report.mjs",
     "bench:crossrepo": "node --no-warnings --max-old-space-size=10000 bench/crossrepo.mjs && node --no-warnings bench/crossrepo-report.mjs 1"
   },

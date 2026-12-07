@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `bench/agent/`: an A/B harness for real, paid Claude Code runs with and without ctx-holder, on 144 verified bug-fix tasks from five Python projects (new tests fail before the fix and pass after; all 144 score as solved when the known fix is applied through Claude Code). Fresh clone and empty config per run, hidden tests, spend caps, resumable, paired report with confidence intervals. The analysis is fixed in advance in the paper (section 8). Not yet run: it needs an API key.
+
 ## 0.10.0 (2026-12-07)
 
 - `context_for` stops when more code would add little, instead of always filling 4,000 tokens: a stopping rule from ranked-list truncation research, with 8,000 tokens as the ceiling. On the 900-commit benchmark, with the setting chosen on held-out repos, it kept the same coverage of edited code (59.5% vs 59.9%, within noise) with 9% fewer tokens on average. `token_budget` (or `--budget`, or `CTX_HOLDER_BUDGET`) still gives a fixed size.

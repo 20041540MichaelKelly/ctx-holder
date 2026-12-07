@@ -1,0 +1,136 @@
+[
+ {
+  "id": "markupsafe-0b6bee07",
+  "repo": "markupsafe",
+  "url": "https://github.com/pallets/markupsafe.git",
+  "base": "73e6a4886564a554c4a19983d29c97f9fc95457d",
+  "fix": "0b6bee071fbd8d3171fb1ac4fb669baace808438",
+  "date": "2024-02-02",
+  "prompt": "collapse spaces after stripping tags",
+  "srcFiles": [
+   "src/markupsafe/__init__.py"
+  ],
+  "testFiles": [
+   "tests/test_markupsafe.py"
+  ],
+  "srcLinesChanged": 5,
+  "f2p": [
+   "tests/test_markupsafe.py::test_escaping[markupsafe._native]"
+  ],
+  "p2p": [
+   "tests/test_markupsafe.py::test_adding[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_silent[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_return_type[markupsafe._native]",
+   "tests/test_markupsafe.py::test_soft_str[markupsafe._native]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%s</em>-<bad user>-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%(username)s</em>-data1-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[%i-3.14-3]",
+   "tests/test_markupsafe.py::test_string_interpolation[%.2f-3.14-3.14]",
+   "tests/test_markupsafe.py::test_type_behavior",
+   "tests/test_markupsafe.py::test_html_interop",
+   "tests/test_markupsafe.py::test_missing_interpol[foo]",
+   "tests/test_markupsafe.py::test_missing_interpol[42]",
+   "tests/test_markupsafe.py::test_missing_interpol[args2]",
+   "tests/test_markupsafe.py::test_tuple_interpol",
+   "tests/test_markupsafe.py::test_dict_interpol",
+   "tests/test_markupsafe.py::test_unescape",
+   "tests/test_markupsafe.py::test_format",
+   "tests/test_markupsafe.py::test_format_map",
+   "tests/test_markupsafe.py::test_formatting_empty",
+   "tests/test_markupsafe.py::test_custom_formatting",
+   "tests/test_markupsafe.py::test_complex_custom_formatting",
+   "tests/test_markupsafe.py::test_formatting_with_objects",
+   "tests/test_markupsafe.py::test_splitting",
+   "tests/test_markupsafe.py::test_mul"
+  ]
+ },
+ {
+  "id": "markupsafe-e49d2571",
+  "repo": "markupsafe",
+  "url": "https://github.com/pallets/markupsafe.git",
+  "base": "0e366be90424816156802b41997b37b5dadd0851",
+  "fix": "e49d257126d09937b1bf5e2b2173238df729fb13",
+  "date": "2022-06-13",
+  "prompt": "match newlines when stripping tags",
+  "srcFiles": [
+   "src/markupsafe/__init__.py"
+  ],
+  "testFiles": [
+   "tests/test_markupsafe.py"
+  ],
+  "srcLinesChanged": 4,
+  "f2p": [
+   "tests/test_markupsafe.py::test_escaping[markupsafe._native]"
+  ],
+  "p2p": [
+   "tests/test_markupsafe.py::test_adding[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_silent[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_return_type[markupsafe._native]",
+   "tests/test_markupsafe.py::test_soft_str[markupsafe._native]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%s</em>-<bad user>-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%(username)s</em>-data1-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[%i-3.14-3]",
+   "tests/test_markupsafe.py::test_string_interpolation[%.2f-3.14-3.14]",
+   "tests/test_markupsafe.py::test_type_behavior",
+   "tests/test_markupsafe.py::test_html_interop",
+   "tests/test_markupsafe.py::test_missing_interpol[foo]",
+   "tests/test_markupsafe.py::test_missing_interpol[42]",
+   "tests/test_markupsafe.py::test_missing_interpol[args2]",
+   "tests/test_markupsafe.py::test_tuple_interpol",
+   "tests/test_markupsafe.py::test_dict_interpol",
+   "tests/test_markupsafe.py::test_unescape",
+   "tests/test_markupsafe.py::test_format",
+   "tests/test_markupsafe.py::test_formatting_empty",
+   "tests/test_markupsafe.py::test_custom_formatting",
+   "tests/test_markupsafe.py::test_complex_custom_formatting",
+   "tests/test_markupsafe.py::test_formatting_with_objects",
+   "tests/test_markupsafe.py::test_splitting",
+   "tests/test_markupsafe.py::test_mul"
+  ]
+ },
+ {
+  "id": "markupsafe-3d809aed",
+  "repo": "markupsafe",
+  "url": "https://github.com/pallets/markupsafe.git",
+  "base": "37c44e554b1b05f8cec09424ad6057b79a0d88b0",
+  "fix": "3d809aed7b7b6af5c371bab68666857087335af9",
+  "date": "2021-08-05",
+  "prompt": "raise error on missing single placeholder",
+  "srcFiles": [
+   "src/markupsafe/__init__.py"
+  ],
+  "testFiles": [
+   "tests/test_markupsafe.py"
+  ],
+  "srcLinesChanged": 7,
+  "f2p": [
+   "tests/test_markupsafe.py::test_missing_interpol[foo]",
+   "tests/test_markupsafe.py::test_missing_interpol[42]"
+  ],
+  "p2p": [
+   "tests/test_markupsafe.py::test_adding[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escaping[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_silent[markupsafe._native]",
+   "tests/test_markupsafe.py::test_escape_return_type[markupsafe._native]",
+   "tests/test_markupsafe.py::test_soft_str[markupsafe._native]",
+   "tests/test_markupsafe.py::test_soft_unicode_deprecated[markupsafe._native]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%s</em>-<bad user>-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[<em>%(username)s</em>-data1-<em>&lt;bad user&gt;</em>]",
+   "tests/test_markupsafe.py::test_string_interpolation[%i-3.14-3]",
+   "tests/test_markupsafe.py::test_string_interpolation[%.2f-3.14-3.14]",
+   "tests/test_markupsafe.py::test_type_behavior",
+   "tests/test_markupsafe.py::test_html_interop",
+   "tests/test_markupsafe.py::test_missing_interpol[args2]",
+   "tests/test_markupsafe.py::test_tuple_interpol",
+   "tests/test_markupsafe.py::test_dict_interpol",
+   "tests/test_markupsafe.py::test_unescape",
+   "tests/test_markupsafe.py::test_format",
+   "tests/test_markupsafe.py::test_formatting_empty",
+   "tests/test_markupsafe.py::test_custom_formatting",
+   "tests/test_markupsafe.py::test_complex_custom_formatting",
+   "tests/test_markupsafe.py::test_formatting_with_objects",
+   "tests/test_markupsafe.py::test_splitting",
+   "tests/test_markupsafe.py::test_mul"
+  ]
+ }
+]
