@@ -34,11 +34,11 @@ const SRC = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$/;
 const SKIP_DIR = /(^|\/)(node_modules|dist|build|vendor|third_party|\.git|coverage|docs?)\//;
 export const isTest = (p) => /(^|\/)(tests?|__tests__|spec|testdata|fixtures?)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(p) || /_test\.go$/.test(p) || /(^|\/)test_[^/]*\.py$|_test\.py$|(^|\/)conftest\.py$/.test(p);
 export const isSource = (p) => SRC.test(p) && !SKIP_DIR.test(p) && !/\.d\.ts$|\.min\.js$/.test(p);
-const isIndexed = (p) => isSource(p) && !isTest(p);
+export const isIndexed = (p) => isSource(p) && !isTest(p);
 
 const git = (repo, args, opts = {}) => execFileSync('git', ['-C', repo, ...args], { maxBuffer: 1 << 30, ...opts }).toString();
 
-function catFile(repo, shas) {
+export function catFile(repo, shas) {
   const out = new Map();
   if (!shas.length) return out;
   const r = spawnSync('git', ['-C', repo, 'cat-file', '--batch'], { input: shas.join('\n') + '\n', maxBuffer: 1 << 30 });
@@ -55,7 +55,7 @@ function catFile(repo, shas) {
   return out;
 }
 
-function lsTree(repo, rev) {
+export function lsTree(repo, rev) {
   const files = [];
   for (const line of git(repo, ['ls-tree', '-r', '-l', rev]).split('\n')) {
     const m = line.match(/^\d+ blob ([0-9a-f]+)\s+(\d+)\t(.*)$/);
@@ -111,7 +111,7 @@ function evidence(repo, c, gold, parentText) {
 const top = (m, n = 200) => Object.fromEntries([...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, +v.toFixed(5)]));
 
 /** Walk a repo's history; call onTest(ctx) for each test commit with a fresh index. */
-function walk(repo, onTest) {
+export function walk(repo, onTest) {
   const dir = join(CORPUS, repo);
   // Pinned to the commit the published results ended at (bench/revs.json), so reruns see the same history.
   const commits = readGitLog(dir, { rev: REVS[repo] || 'HEAD' });

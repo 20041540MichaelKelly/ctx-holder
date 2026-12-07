@@ -1,0 +1,155 @@
+{
+  "queries": 900,
+  "budget": 4000,
+  "taus": [
+    0.5,
+    0.75,
+    1,
+    1.25,
+    1.5,
+    2,
+    3,
+    5
+  ],
+  "loroTau": {
+    "express": 0.75,
+    "flask": 0.5,
+    "cobra": 0.75,
+    "hono": 0.5,
+    "requests": 0.75,
+    "gin": 0.5
+  },
+  "tauChosenOnAll": 0.75,
+  "A": {
+    "single": {
+      "r5": 0.8678,
+      "r10": 0.9454,
+      "mrr": 0.7257,
+      "otherTop10": 0,
+      "packRecall": 0.7295,
+      "otherTokens": 0
+    },
+    "ungated": {
+      "r5": 0.7804,
+      "r10": 0.8552,
+      "mrr": 0.6815,
+      "otherTop10": 0.4967,
+      "packRecall": 0.6648,
+      "otherTokens": 0.3315
+    },
+    "gatedLoro": {
+      "r5": 0.7841,
+      "r10": 0.8588,
+      "mrr": 0.6816,
+      "otherTop10": 0.4114,
+      "packRecall": 0.6632,
+      "otherTokens": 0.3028
+    }
+  },
+  "B": {
+    "single": {
+      "r5": 0,
+      "r10": 0,
+      "mrr": 0,
+      "packRecall": 0,
+      "note": "the target repo is not searched at all"
+    },
+    "ungated": {
+      "r5": 0.7141,
+      "r10": 0.8097,
+      "mrr": 0.5981,
+      "otherTop10": 0.827,
+      "packRecall": 0.6201,
+      "otherTokens": 0.8902
+    },
+    "gatedLoro": {
+      "r5": 0.7119,
+      "r10": 0.8024,
+      "mrr": 0.5939,
+      "otherTop10": 0.8201,
+      "packRecall": 0.6181,
+      "otherTokens": 0.886
+    },
+    "targetSelectedLoro": 0.9622
+  },
+  "byTau": {
+    "1": {
+      "A_r5": 0.8042,
+      "B_r5": 0.6826,
+      "A_otherTokens": 0.2048,
+      "A_reposJoined": 0.703
+    },
+    "2": {
+      "A_r5": 0.8536,
+      "B_r5": 0.3969,
+      "A_otherTokens": 0.0329,
+      "A_reposJoined": 0.074
+    },
+    "3": {
+      "A_r5": 0.871,
+      "B_r5": 0.1802,
+      "A_otherTokens": 0.0061,
+      "A_reposJoined": 0.023
+    },
+    "5": {
+      "A_r5": 0.8721,
+      "B_r5": 0.041,
+      "A_otherTokens": 0.0041,
+      "A_reposJoined": 0.017
+    },
+    "0.5": {
+      "A_r5": 0.7834,
+      "B_r5": 0.7156,
+      "A_otherTokens": 0.3194,
+      "A_reposJoined": 2.858
+    },
+    "0.75": {
+      "A_r5": 0.7886,
+      "B_r5": 0.7108,
+      "A_otherTokens": 0.2772,
+      "A_reposJoined": 1.497
+    },
+    "1.25": {
+      "A_r5": 0.8282,
+      "B_r5": 0.6203,
+      "A_otherTokens": 0.1253,
+      "A_reposJoined": 0.347
+    },
+    "1.5": {
+      "A_r5": 0.842,
+      "B_r5": 0.5562,
+      "A_otherTokens": 0.0803,
+      "A_reposJoined": 0.197
+    }
+  },
+  "diffs": {
+    "A_gatedLoro_vs_single_r5": {
+      "diff": -0.0837,
+      "ci": [
+        -0.1028,
+        -0.0657
+      ]
+    },
+    "A_gatedLoro_vs_single_pack": {
+      "diff": -0.0662,
+      "ci": [
+        -0.084,
+        -0.0492
+      ]
+    },
+    "A_ungated_vs_single_r5": {
+      "diff": -0.0874,
+      "ci": [
+        -0.107,
+        -0.0696
+      ]
+    },
+    "B_gatedLoro_vs_ungated_r5": {
+      "diff": -0.0022,
+      "ci": [
+        -0.007,
+        0.0019
+      ]
+    }
+  }
+}

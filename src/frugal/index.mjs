@@ -10,6 +10,7 @@ import v8 from 'node:v8';
 import { readGitLog, History } from './history.mjs';
 import { RepoIndex, analyzeBlob } from './pipeline.mjs';
 import { parseFile } from './parse.mjs';
+import { buildMultiIndex } from './multi.mjs';
 import { estimateTokens } from './tokenize.mjs';
 import { renderFile, KEEP_LINES } from './pack.mjs';
 
@@ -39,8 +40,20 @@ export class FrugalContext {
    * cacheDir: where the index survives between sessions (null = memory only).
    * Defaults to ~/.ctx-holder/index, or CTX_HOLDER_INDEX_DIR.
    */
-  constructor(repoDir, { includeTests = false, maxFileBytes = 200_000, cacheDir = defaultCacheDir() } = {}) {
+  /**
+   * extraRepos: () => [{root, prefix}] other repos to search too (re-read on every call), or null.
+   * otherWeight: how much other repos' history counts (main repo = 1).
+   */
+  constructor(repoDir, { includeTests = false, maxFileBytes = 200_000, cacheDir = defaultCacheDir(), extraRepos = null,
+    otherWeight = Number(process.env.CTX_HOLDER_OTHER_REPO_WEIGHT ?? 0.5), maxRepoFiles = Number(process.env.CTX_HOLDER_MAX_REPO_FILES || 30000) } = {}) {
     this.dir = repoDir;
+    this.cacheDir = cacheDir;
+    this.extraRepos = extraRepos;
+    this.otherWeight = otherWeight;
+    this.maxRepoFiles = maxRepoFiles;
+    this.members = new Map(); // root -> FrugalContext for other repos
+    this.skipped = new Map(); // root -> reason it is not searched
+    this.lastRepos = [];
     this.includeTests = includeTests;
     this.maxFileBytes = maxFileBytes;
     this.cache = new Map(); // path -> {key, a: {tf, info}} ; parsed/text reloaded on demand
@@ -120,8 +133,45 @@ export class FrugalContext {
     };
   }
 
-  /** Build (or refresh) the index of the working tree. Unchanged trees reuse the last index. */
-  index() {
+  /** Index of this repo plus any other repos the session works in. */
+  index(override = null) {
+    const own = this.collect();
+    let extras = [];
+    try { extras = override ?? (this.extraRepos ? this.extraRepos() : []); } catch { extras = []; }
+    const parts = [];
+    for (const { root, prefix } of extras) {
+      if (this.skipped.has(root)) continue;
+      let fc = this.members.get(root);
+      if (!fc) {
+        fc = new FrugalContext(root, { includeTests: this.includeTests, maxFileBytes: this.maxFileBytes, cacheDir: this.cacheDir });
+        let n = 0; try { n = fc._files().length; } catch (e) { this.skipped.set(root, 'not a git repository'); continue; }
+        if (n > this.maxRepoFiles) { this.skipped.set(root, `${n} source files, over CTX_HOLDER_MAX_REPO_FILES`); continue; }
+        this.members.set(root, fc);
+      }
+      try { parts.push({ root, prefix, ...fc.collect() }); } catch (e) { this.skipped.set(root, e.message); }
+    }
+    this.lastRepos = parts.map((p) => p.prefix);
+    if (!parts.length) {
+      if (this.lastIndex && own.sig === this.lastSig) return this.lastIndex;
+      this.lastIndex = new RepoIndex(own.blobs(), { history: this.history, goModule: own.goModule, touchedNow: own.touchedNow, baselines: false });
+      this.lastSig = own.sig;
+      this.save();
+      return this.lastIndex;
+    }
+    const sig = hash([own.sig, ...parts.map((p) => p.prefix + p.sig), this.otherWeight].join('|'));
+    if (this.lastIndex && sig === this.lastSig) return this.lastIndex;
+    this.lastIndex = buildMultiIndex([
+      { prefix: '', blobs: own.blobs(), history: this.history, goModule: own.goModule, touchedNow: own.touchedNow, weight: 1 },
+      ...parts.map((p) => ({ prefix: p.prefix, blobs: p.blobs(), history: this.members.get(p.root).history, goModule: p.goModule, touchedNow: p.touchedNow, weight: this.otherWeight })),
+    ]);
+    this.lastSig = sig;
+    this.save();
+    for (const fc of this.members.values()) fc.save();
+    return this.lastIndex;
+  }
+
+  /** Refresh this repo's file analyses and history; returns what an index is built from. */
+  collect() {
     this._ensureHistory();
     const entries = [];
     const seen = new Set();
@@ -150,23 +200,18 @@ export class FrugalContext {
       }
     } catch { /* not fatal */ }
     const sig = hash(entries.map(([p, c]) => p + c.key).join('|') + '#' + this.historyHead + '#' + [...touchedNow].sort().join(','));
-    if (this.lastIndex && sig === this.lastSig) return this.lastIndex;
     let goModule = null;
     const gm = join(this.dir, 'go.mod');
     if (existsSync(gm)) goModule = (readFileSync(gm, 'utf8').match(/^module\s+(\S+)/m) || [])[1] || null;
-    const blobs = new Map(entries.map(([p, c]) => [p, this._blob(p, c.a)]));
-    this.lastIndex = new RepoIndex(blobs, { history: this.history, goModule, touchedNow, baselines: false });
-    this.lastSig = sig;
-    this.save();
-    return this.lastIndex;
+    return { sig, goModule, touchedNow, blobs: () => new Map(entries.map(([p, c]) => [p, this._blob(p, c.a)])) };
   }
 
   /**
    * Context for a task description, packed into `budget` tokens.
    * dedupe: replace skeletons/bodies already sent in this session with references.
    */
-  contextFor(query, { budget = 4000, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES } } = {}) {
-    const idx = this.index();
+  contextFor(query, { budget = 4000, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES }, repos = null } = {}) {
+    const idx = this.index(repos);
     const ranking = idx.rank(query, TUNED_WEIGHTS);
     const res = idx.pack(query, ranking, budget, { topK, prune });
     const call = this.ledger.next();
@@ -196,6 +241,7 @@ export class FrugalContext {
     }
     const text = parts.join('\n\n');
     const header = `Frugal Context #${call} · budget ${budget} · ~${estimateTokens(text)} tokens · ${res.picks.length} files` +
+      (this.lastRepos.length ? ` · searched ${this.lastRepos.length + 1} repos (this one, ${this.lastRepos.map((p) => p.replace(/\/$/, '')).join(', ')})` : '') +
       (reused ? ` · ~${reused} tokens skipped as already sent` : '') +
       `\nLines shown as "⋯ n lines" are elided bodies; read the file (or ask a narrower question) if you need one.`;
     // Baseline for the savings display: the same files read whole (what a Read of each would return).

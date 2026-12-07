@@ -71,6 +71,8 @@ Try it from a terminal, inside any git repo:
 node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token expires" --budget 2000
 ```
 
+**4. It follows you across repos.** `context_for` also searches the other repos this session works in: any repo Claude reads, edits, searches or `cd`s into, and folders added with `--add-dir`, `/add-dir` or `permissions.additionalDirectories`. It learns them from Claude Code's own transcripts, so nothing extra runs on each tool call. Another repo only joins a search when its best matches beat this repo's, so unrelated repos don't eat your budget. With one other repo in play, tasks in this repo lost 1.3 points of Recall@5, and tasks in the other repo went from not found to 74%. See which repos are searched with `ctx-holder repos`.
+
 Everything Claude is shown is verbatim source, so edits anchored on it still apply. Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0` or `CTX_HOLDER_SKELETON_TOKENS=0`.
 
 ## Make Opus runs cost less
@@ -216,6 +218,12 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_USD_PER_MTOK` | unset | Your input price per million tokens, to show dollars |
 | `CTX_HOLDER_PREWARM` | on | `0` skips building the index when a session starts |
 | `CTX_HOLDER_INDEX_DIR` | `~/.ctx-holder/index` | Where the code index is cached |
+| `CTX_HOLDER_SESSION_REPOS` | on | `0` searches only the current repo |
+| `CTX_HOLDER_REPOS` | unset | Extra repo paths to always search (`:`-separated) |
+| `CTX_HOLDER_MAX_REPOS` | 6 | Most other repos searched |
+| `CTX_HOLDER_REPO_DAYS` | 14 | How far back to look for repos the CLI used |
+| `CTX_HOLDER_REPO_GATE` | 1 | How much better another repo must match to join a search; higher is stricter |
+| `CTX_HOLDER_MAX_REPO_FILES` | 30000 | Bigger repos are not indexed |
 </details>
 
 <details>
@@ -226,6 +234,7 @@ node src/cli.mjs context "<task>" [--budget 4000]   # packed context for the cur
 node src/cli.mjs stats | recent | brief | recall "<query>"
 node src/cli.mjs add decision 8 "We use pnpm, not npm"
 node src/cli.mjs forget 12
+node src/cli.mjs repos                              # which other repos context_for searches, and why
 node src/cli.mjs cost [--days 7] [--all] [--json]   # where the money went, and the same tokens at other prices
 node src/cli.mjs run "<task>" --verify "<check>"    # cheapest model first; escalate if the check fails
 node src/cli.mjs profile advised|frugal|off
@@ -247,6 +256,7 @@ npm run bench:report      # budgets, ledger, compression, confidence intervals
 npm run bench:readguard   # the read guard table (needs bench:signals first)
 git clone --depth 1 https://github.com/PointFiveLabs/ai-efficiency-benchmark ../aeb
 AEB_DIR=../aeb npm run bench:billed   # model cascade on provider-billed runs
+npm run bench:crossrepo   # other repos as noise, and tasks in another repo (N_OTHER=1 for one other repo)
 npm run bench:figures     # redraws docs/figures (needs Python + matplotlib)
 ```
 

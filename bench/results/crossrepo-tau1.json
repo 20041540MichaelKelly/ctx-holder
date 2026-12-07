@@ -1,0 +1,71 @@
+{
+  "tau": 1,
+  "oneOtherRepo": {
+    "queries": 900,
+    "A_r5": {
+      "single": 0.8678,
+      "gated": 0.855,
+      "diff": -0.0128,
+      "ci": [
+        -0.0242,
+        -0.0017
+      ]
+    },
+    "B_r5": {
+      "singleRepoSearch": 0,
+      "gated": 0.7439,
+      "ungated": 0.7984
+    },
+    "A_packRecall": {
+      "single": 0.7295,
+      "gated": 0.7104,
+      "diff": -0.0191,
+      "ci": [
+        -0.0322,
+        -0.0071
+      ]
+    },
+    "B_packRecall": {
+      "singleRepoSearch": 0,
+      "gated": 0.6228,
+      "ungated": 0.6724
+    },
+    "A_otherTokens": 0.0558,
+    "A_reposJoinedPerQuery": 0.129,
+    "B_targetSelected": 0.8711
+  },
+  "fiveOtherRepos": {
+    "queries": 900,
+    "A_r5": {
+      "single": 0.8678,
+      "gated": 0.8042,
+      "diff": -0.0635,
+      "ci": [
+        -0.0806,
+        -0.0472
+      ]
+    },
+    "B_r5": {
+      "singleRepoSearch": 0,
+      "gated": 0.6826,
+      "ungated": 0.7141
+    },
+    "A_packRecall": {
+      "single": 0.7295,
+      "gated": 0.6744,
+      "diff": -0.055,
+      "ci": [
+        -0.0726,
+        -0.0391
+      ]
+    },
+    "B_packRecall": {
+      "singleRepoSearch": 0,
+      "gated": 0.5891,
+      "ungated": 0.6201
+    },
+    "A_otherTokens": 0.2048,
+    "A_reposJoinedPerQuery": 0.703,
+    "B_targetSelected": 0.8844
+  }
+}

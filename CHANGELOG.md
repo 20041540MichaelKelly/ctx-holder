@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 (2026-12-07)
+
+- `context_for` searches every repo the CLI works in, not just this one: repos Claude reads, edits, searches or `cd`s into (from Claude Code's own transcripts, so no per-tool-call hook), `--add-dir` / `/add-dir` folders, `permissions.additionalDirectories` and `CTX_HOLDER_REPOS`. Optional `repos` argument; `ctx-holder repos` lists them.
+- One shared index across repos (shared term weights, per-repo history and import graph), with a federated-search gate: another repo joins a query only if its three best files outscore this repo's.
+- Benchmark (`bench/crossrepo.mjs`): with one other repo, tasks in this repo lose 1.3 points of Recall@5 and tasks in the other repo go from 0% to 74%; worst case with five unrelated repos is reported too. An ungated first version lost 8.7 points and is documented as such.
+- Paper section 3.10 and 5.8, citing CORI, ReDDE and results-merging work.
+
 ## 0.8.0 (2026-12-07)
 
 - Fixed: the read guard never reached the model. Claude Code only accepts a replacement in the tool's own output shape and silently kept the full file, while the savings line claimed the saving. The outline now uses Read's own shape, and each hidden body names its real line range.

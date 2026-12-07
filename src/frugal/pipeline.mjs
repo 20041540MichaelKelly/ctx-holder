@@ -7,7 +7,7 @@ import { buildImportGraph, personalizedPageRank } from './graph.mjs';
 import { unitize, packBudget, packWholeFiles } from './pack.mjs';
 
 export const DEFAULT_WEIGHTS = { hist: 0.5, co: 0, graph: 0.5, prior: 0.4 }; // tuned: bench/results/ranking.json
-const MIN_HISTORY = 20;
+export const MIN_HISTORY = 20;
 const FIELDS = { path: { w: 2.0, b: 0.3 }, defs: { w: 1.5, b: 0.5 }, text: { w: 1.0, b: 0.75 } };
 
 /**
@@ -39,7 +39,7 @@ export class RepoIndex {
    * @param {Map<string, ReturnType<typeof analyzeBlob>>} blobs path -> analysis
    * @param {{history?: import('./history.mjs').History, goModule?: string}} opts
    */
-  constructor(blobs, { history = null, goModule = null, touchedNow = null, baselines = true } = {}) {
+  constructor(blobs, { history = null, goModule = null, touchedNow = null, baselines = true, graph = null } = {}) {
     this.blobs = blobs;
     this.history = history;
     this.touchedNow = touchedNow; // files with uncommitted changes: the most recent touches of all
@@ -52,14 +52,15 @@ export class RepoIndex {
       if (baselines) { this.bm25.add(p, { text: a.plain }); this.bm25split.add(p, { text: a.tf.text }); }
     }
     this.bm25f.finalize(); if (baselines) { this.bm25.finalize(); this.bm25split.finalize(); }
-    const infoMap = new Map([...blobs].map(([p, a]) => [p, a.info || a.parsed]));
-    this.graph = buildImportGraph(infoMap, goModule);
+    // A prebuilt graph lets several repos keep their own import resolution (see multi.mjs).
+    this.graph = graph || buildImportGraph(new Map([...blobs].map(([p, a]) => [p, a.info || a.parsed])), goModule);
     this.units = new Map();
   }
 
   unit(path) {
     let u = this.units.get(path);
-    if (!u) { u = unitize(this.blobs.get(path).parsed); this.units.set(path, u); }
+    // label the unit with the index's key: for another repo that includes its prefix
+    if (!u) { u = { ...unitize(this.blobs.get(path).parsed), path }; this.units.set(path, u); }
     return u;
   }
 

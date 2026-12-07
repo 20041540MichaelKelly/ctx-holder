@@ -4,7 +4,7 @@
 
 import { createInterface } from 'node:readline';
 import { Store, KINDS, formatMemory } from './store.mjs';
-import { FrugalContext } from './frugal/index.mjs';
+import { projectContext, reposArg } from './frugal/session.mjs';
 
 const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const store = new Store();
@@ -25,6 +25,7 @@ const TOOLS = [
         task: { type: 'string', description: 'The task in plain words.' },
         token_budget: { type: 'integer', default: 4000 },
         dedupe: { type: 'boolean', default: true },
+        repos: { type: 'array', items: { type: 'string' }, description: 'Other repo paths to search too. Default: repos this session has worked in. [] = this repo only.' },
       },
       required: ['task'],
     },
@@ -65,8 +66,8 @@ const TOOLS = [
 function callTool(name, a = {}) {
   switch (name) {
     case 'context_for': {
-      if (!frugal) frugal = new FrugalContext(store.project);
-      const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || 4000, dedupe: a.dedupe !== false });
+      if (!frugal) frugal = projectContext(store.project);
+      const r = frugal.contextFor(String(a.task || ''), { budget: a.token_budget || 4000, dedupe: a.dedupe !== false, repos: reposArg(store.project, a.repos) });
       // Logged locally for the savings display (hook, status line, CLI); nothing extra goes to the model.
       try { store.recordSaving({ used: r.sent, baseline: r.baseline }); } catch (e) { log('savings log:', e.message); }
       return r.text;
@@ -120,7 +121,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.8.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.9.0' },
         instructions:
           'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
           'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',
@@ -130,7 +131,7 @@ function handle(msg) {
       // Build the code index in the background so the first context_for call is fast.
       // A request that arrives meanwhile simply waits for this to finish.
       if (process.env.CTX_HOLDER_PREWARM !== '0') setTimeout(() => {
-        try { if (!frugal) frugal = new FrugalContext(store.project); frugal.index(); log('index warm'); }
+        try { if (!frugal) frugal = projectContext(store.project); frugal.index(); log(`index warm (${frugal.lastRepos.length + 1} repos)`); }
         catch (e) { log('prewarm skipped:', e.message); }
       }, 200);
       return;

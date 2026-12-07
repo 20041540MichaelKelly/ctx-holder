@@ -13,12 +13,13 @@ if (maj < 22 || (maj === 22 && min < 5)) {
 const argv = process.argv.slice(2);
 const cmd = argv[0];
 const flag = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
-const positional = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
+const VALUED = new Set(['--budget', '--repos', '--days', '--session', '--verify', '--tiers', '--budget-per-tier', '--limit', '--kind', '--tags', '--importance', '--files']);
+const positional = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !VALUED.has(all[i] === a ? all[i - 1] : ''));
 
 const HELP = `ctx-holder: spend fewer tokens in Claude Code
 
 Context (no AI involved):
-  ctx-holder context "<task>" [--budget 4000]   most relevant code for a task, packed into a token budget
+  ctx-holder context "<task>" [--budget 4000] [--this-repo | --repos ../a,../b]   most relevant code for a task, packed into a token budget
 
 Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
@@ -29,6 +30,9 @@ Cost (reads your transcripts locally; costs no tokens):
                                      (--allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
   ctx-holder profile advised|frugal|off [--dry-run]
                                      advised: Sonnet + Opus advisor · frugal: Haiku + Opus advisor, Haiku subagents
+
+Other repos (context_for also searches repos this session works in; costs no tokens):
+  ctx-holder repos                   list them and why each is included
 
 Savings (read locally; showing them costs no tokens):
   ctx-holder savings                 tokens saved by context_for: today, last 7 days, all time
@@ -57,11 +61,26 @@ async function main() {
       let root;
       try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
       catch { console.error('Run this inside a git repository.'); process.exit(1); }
-      const { FrugalContext } = await import('./frugal/index.mjs');
+      const { projectContext, reposArg } = await import('./frugal/session.mjs');
       const t0 = Date.now();
-      const r = new FrugalContext(root).contextFor(task, { budget: Number(flag('--budget', 4000)) });
+      const only = argv.includes('--this-repo') ? [] : flag('--repos', null)?.split(',');
+      const r = projectContext(root).contextFor(task, { budget: Number(flag('--budget', 4000)), repos: reposArg(root, only) });
       process.stdout.write(r.text + '\n');
       process.stderr.write(`\n[ctx-holder] ${r.files.length} files, ~${r.sent} tokens instead of ~${r.baseline} for the whole files (${Math.round(100 * (1 - r.sent / Math.max(r.baseline, 1)))}% fewer), ${Date.now() - t0} ms. Use it inside Claude Code: ${REPO}\n`);
+      return;
+    }
+    case 'repos': {
+      const { execFileSync } = await import('node:child_process');
+      const { discoverRepos } = await import('./repos.mjs');
+      let root;
+      try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
+      catch { console.error('Run this inside a git repository.'); process.exit(1); }
+      const found = discoverRepos(root, { startDir: process.cwd() });
+      console.log(`context_for in ${root} also searches:`);
+      if (!found.length) console.log('  (no other repos yet: they are added as Claude Code reads, edits or cd\'s into them, or via --add-dir)');
+      const why = { env: 'CTX_HOLDER_REPOS', settings: 'additionalDirectories in Claude Code settings', session: 'used in a recent session' };
+      for (const r of found) console.log(`  ${r.root}  (${why[r.source]}${r.source === 'session' ? ', ' + new Date(r.lastSeen).toISOString().slice(0, 16).replace('T', ' ') : ''})`);
+      console.log('\nLimits: CTX_HOLDER_MAX_REPOS (6), CTX_HOLDER_REPO_DAYS (14), CTX_HOLDER_MAX_REPO_FILES (30000). Off: CTX_HOLDER_SESSION_REPOS=0.');
       return;
     }
     case 'savings': {

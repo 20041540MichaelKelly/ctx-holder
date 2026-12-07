@@ -28,6 +28,13 @@ writeFileSync(join(proj, 'src', 'small.js'), 'export const small = 1 // a small 
 const g = (...a) => execFileSync('git', ['-C', proj, ...a], { stdio: 'pipe' });
 g('init', '-q'); g('config', 'user.email', 'e@e'); g('config', 'user.name', 'e'); g('add', '.'); g('commit', '-qm', 'init');
 
+// a second repo next to the project: Claude reads a file there, so context_for should search it too
+const api = join(home, 'api');
+mkdirSync(join(api, 'src'), { recursive: true });
+writeFileSync(join(api, 'src', 'invoice.js'), 'export function calculateInvoiceTotal(lines, taxRate) {\n  const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0)\n  return subtotal * (1 + taxRate)\n}\n');
+writeFileSync(join(api, 'src', 'routes.js'), "import { calculateInvoiceTotal } from './invoice.js'\nexport const routes = { '/invoice': calculateInvoiceTotal }\n");
+const ga = (...a) => execFileSync('git', ['-C', api, ...a], { stdio: 'pipe' });
+ga('init', '-q'); ga('config', 'user.email', 'e@e'); ga('config', 'user.name', 'e'); ga('add', '.'); ga('commit', '-qm', 'init');
 const BIG = join(proj, 'src', 'big.js'), SMALL = join(proj, 'src', 'small.js');
 const script = [
   { tool: 'Read', input: { file_path: BIG } },     // 1: large file, first read -> skeleton
@@ -37,6 +44,8 @@ const script = [
   { tool: 'Read', input: { file_path: SMALL } },   // 4: small file -> full text
   { tool: 'Read', input: { file_path: SMALL } },   // 5: unchanged re-read -> one-line note
   { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'retry backoff delay too short', token_budget: 800 } },
+  { tool: 'Read', input: { file_path: join(api, 'src', 'routes.js') } },   // 7: Claude works in another repo
+  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'invoice total wrong when the tax rate applies', token_budget: 800 } },
   { text: 'All done.' },
 ];
 const mock = await startMock(script, { log: verbose ? (m) => console.error('[mock]', m) : undefined });
@@ -64,7 +73,7 @@ await mock.close();
 if (verbose) { console.error(out.se.slice(-3000)); }
 
 const main = mock.mainRequests();
-assert.ok(main.length >= 7, `expected 6 model calls, got ${main.length}. stderr: ${out.se.slice(-1500)}\nstdout: ${out.so.slice(-1500)}`);
+assert.ok(main.length >= 9, `expected 6 model calls, got ${main.length}. stderr: ${out.se.slice(-1500)}\nstdout: ${out.so.slice(-1500)}`);
 
 // tool results as the model received them, in order
 const last = main.at(-1).body.messages;
@@ -73,9 +82,9 @@ for (const m of last) if (Array.isArray(m.content)) for (const b of m.content) i
   results.push(typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join(''));
 }
 const sys = JSON.stringify(main.map((r) => r.body));
-if (process.env.E2E_DUMP) { const j = JSON.stringify(main[0].body); const k = j.indexOf("ctx-holder"); console.error("FIRST-REQ ctx-holder at", k, j.slice(Math.max(0, k - 300), k + 400)); console.error(events.filter((e) => e.subtype === "hook_response").map((e) => JSON.stringify(e).slice(0, 900)).join("\n")); }
 const events = out.so.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 if (process.env.E2E_DUMP) console.error(events.filter((e) => e.type === "system").map((e) => JSON.stringify(e)).join("\n").slice(0, 6000));
+if (process.env.E2E_DUMP || !/call the `context_for` tool/.test(sys)) { const j = JSON.stringify(main[0].body); const k = j.indexOf("ctx-holder"); console.error("FIRST-REQ ctx-holder at", k, j.slice(Math.max(0, k - 300), k + 400)); console.error(events.filter((e) => e.subtype === "hook_response").map((e) => JSON.stringify(e).slice(0, 900)).join("\n")); }
 const report = {
   calls: main.length,
   sessionStartLine: /call the `context_for` tool/.test(sys),
@@ -84,6 +93,7 @@ const report = {
   read3Len: results[2]?.length,
   read5: results[4]?.slice(0, 160),
   ctx: results[5]?.slice(0, 120),
+  ctxOtherRepo: results[7]?.slice(0, 220),
   systemMessages: events.filter((e) => e.type === 'system' && /ctx-holder/.test(JSON.stringify(e)) && e.subtype !== 'init').map((e) => (e.content || e.output || '').slice(0, 160)),
 };
 console.log(JSON.stringify(report, null, 2));
@@ -100,4 +110,6 @@ assert.ok(!/unchanged/.test(results[3]), 'first read of the small file is untouc
 assert.match(results[4], /unchanged since you read it/, 'unchanged re-read becomes a note');
 assert.match(results[5], /Frugal Context/, 'context_for answers through the plugin MCP server');
 assert.ok(!report.systemMessages.some((m) => /locked|error/i.test(m)), 'no hook errors');
+assert.match(results[7], /### \.\.\/api\/src\/invoice\.js/, 'context_for searched the other repo the session used: ' + results[7]?.slice(0, 300));
+assert.match(results[7], /searched 2 repos/);
 console.log('e2e passed: real Claude Code CLI + ctx-holder plugin');
