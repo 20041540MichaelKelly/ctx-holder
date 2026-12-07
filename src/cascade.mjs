@@ -30,6 +30,19 @@ export function parseTiers(spec) {
   });
 }
 
+function snapshot(root, head) {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-snap-'));
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
+  try {
+    const g = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', env, maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'] });
+    g(['read-tree', head]);
+    g(['add', '-A']);
+    const tree = g(['write-tree']).trim();
+    return execFileSync('git', ['-C', root, '-c', 'user.name=ctx-holder', '-c', 'user.email=ctx-holder@localhost', 'commit-tree', tree, '-p', head, '-m', 'ctx-holder snapshot'],
+      { encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 function runCheck(cmd, cwd, timeoutMs) {
   const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 26 });
   const out = ((r.stdout || '') + (r.stderr || '')).trimEnd();
@@ -75,10 +88,11 @@ export function runCascade(opts) {
   if (!task) throw new Error('no task given');
   if (!verify) throw new Error('--verify is required: the check that decides whether a cheaper model succeeded');
   const root = git(cwd, ['rev-parse', '--show-toplevel']).trim();
-  // Snapshot the working tree as it is now (uncommitted edits included) without touching it.
+  // Snapshot the working tree as it is now (uncommitted edits and untracked files included,
+  // ignored files left out) as a commit, using a throwaway index so yours is never touched.
   const head = git(root, ['rev-parse', 'HEAD']).trim();
-  const snap = git(root, ['stash', 'create']).trim() || head;
-  const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+  const snap = snapshot(root, head);
+  const untracked = [];
   let skipped = [];
   if (history?.length) {
     const ch = chooseStart(tiers, history);
@@ -141,7 +155,11 @@ export function runCascade(opts) {
       const pf = join(tmpdir(), `ctx-cascade-${process.pid}-${Date.now()}.patch`);
       writeFileSync(pf, patch);
       let applied = false;
-      try { git(root, ['apply', '--3way', '--whitespace=nowarn', pf]); applied = true; } catch (e) { a.applyError = String(e.stderr || e.message).trim(); }
+      // The patch was made against a snapshot of your working tree, so apply it to the working
+      // tree only (your index is left alone). If you edited the same lines meanwhile, fall back
+      // to a three-way merge.
+      try { git(root, ['apply', '--whitespace=nowarn', pf]); applied = true; }
+      catch { try { git(root, ['apply', '--3way', '--whitespace=nowarn', pf]); applied = true; } catch (e) { a.applyError = String(e.stderr || e.message).trim(); } }
       rmSync(pf, { force: true });
       return { applied, files: changed.map(([, p]) => p) };
     });
