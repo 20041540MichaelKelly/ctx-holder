@@ -10,6 +10,7 @@ import { fmtTok } from '../src/savings.mjs';
 safeMain(async () => {
   if (process.env.CTX_HOLDER_READ_GUARD === '0') return;
   const input = await readHookInput();
+  if (process.env.CTX_HOLDER_DUMP_HOOK) { const fs = await import('node:fs'); fs.appendFileSync(process.env.CTX_HOLDER_DUMP_HOOK, JSON.stringify(input) + '\n'); }
   if (input.tool_name !== 'Read') return;
   const ti = input.tool_input || {};
   const cwd = input.cwd || process.cwd();
@@ -24,12 +25,23 @@ safeMain(async () => {
     const task = store.getKV('prompt:' + input.session_id) || '';
     const r = guardRead({ session: input.session_id, filePath, relPath, input: ti, text, task, store });
     if (!r) return;
-    store.recordSaving({ used: r.used, baseline: r.baseline, kind: r.kind, session: input.session_id });
-    const out = { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: r.output } };
+    // Claude Code only accepts a replacement in the tool's own output shape; for Read that is
+    // {type: 'text', file: {filePath, content, numLines, startLine, totalLines}}.
+    const tr = input.tool_response;
+    let replacement;
+    if (tr && typeof tr === 'object' && tr.type === 'text' && tr.file && typeof tr.file.content === 'string') {
+      replacement = { ...tr, file: { ...tr.file, content: r.output, numLines: r.output.split('\n').length, startLine: 1 } };
+    } else if (typeof tr === 'string' || tr == null) {
+      replacement = r.output;
+    } else {
+      return; // a shape we don't know (image, notebook, PDF): leave it alone
+    }
+    const out = { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: replacement } };
     if (process.env.CTX_HOLDER_SAVINGS !== '0') {
-      const what = r.kind === 'reread' ? 'unchanged re-read skipped' : 'large file shown as a skeleton';
+      const what = r.kind === 'reread' ? 'unchanged re-read skipped' : 'large file shown as an outline';
       out.systemMessage = `ctx-holder: ${relPath} ${what}, ~${fmtTok(r.baseline - r.used)} tokens saved`;
     }
+    store.recordSaving({ used: r.used, baseline: r.baseline, kind: r.kind, session: input.session_id });
     process.stdout.write(JSON.stringify(out) + '\n');
   } finally { store.close(); }
 });

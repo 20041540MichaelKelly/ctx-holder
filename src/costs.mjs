@@ -27,7 +27,11 @@ const chars = (c) => typeof c === 'string' ? c.length : Array.isArray(c) ? c.red
  */
 export function parseTranscript(file) {
   const calls = [], tools = [], seen = new Set(), toolName = new Map();
+  let ccCost = null, credential = null, provider = null;
   for (const rec of readJsonl(file)) {
+    // Claude Code's own running total for the session, and how it was billed
+    if (rec.type === 'cost-state' && typeof rec.totalCostUSD === 'number') { ccCost = rec.totalCostUSD; continue; }
+    if (rec.type === 'api-request-route') { credential = rec.credential ?? credential; provider = rec.provider ?? provider; continue; }
     const m = rec.message;
     if (rec.type === 'assistant' && m?.usage) {
       for (const b of Array.isArray(m.content) ? m.content : []) if (b.type === 'tool_use') toolName.set(b.id, b.name);
@@ -42,7 +46,7 @@ export function parseTranscript(file) {
       }
     }
   }
-  return { calls, tools };
+  return { calls, tools, ccCost, credential, provider };
 }
 
 /** All transcripts of a session: the main file plus its subagents. */
@@ -62,10 +66,11 @@ const add = (a, b) => { for (const k of ['total', 'input', 'output', 'write', 'r
  */
 export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) {
   const actual = {}, byModel = {}, repriced = Object.fromEntries(whatIf.map((m) => [m, {}]));
-  let calls = 0, unknown = 0, subCost = 0, firstWrite = 0;
+  let calls = 0, unknown = 0, subCost = 0, firstWrite = 0, ccCost = null, credential = null, provider = null;
   const drivers = new Map(); // tool -> {tokens, usd}
   for (const { file, sub } of sessionFiles(mainFile)) {
-    const { calls: cs, tools } = parseTranscript(file);
+    const { calls: cs, tools, ccCost: cc, credential: cr, provider: pv } = parseTranscript(file);
+    if (!sub) { ccCost = cc; credential = cr; provider = pv; }
     cs.forEach((c, i) => {
       const k = callCost(c.model, c.usage);
       if (!k) { unknown++; return; }
@@ -98,7 +103,7 @@ export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) 
   }
   return {
     session: basename(mainFile, '.jsonl'), file: mainFile, calls, unknownCalls: unknown,
-    actual, byModel, repriced, subagentUsd: subCost, firstCallWriteUsd: firstWrite,
+    actual, byModel, repriced, subagentUsd: subCost, firstCallWriteUsd: firstWrite, claudeCodeUsd: ccCost, credential, provider,
     toolDrivers: [...drivers.values()].sort((a, b) => b.usd - a.usd),
   };
 }
@@ -122,8 +127,11 @@ export function listSessions({ project = null, sinceMs = 0, limit = Infinity } =
 
 /** Sum several session reports. */
 export function combine(reports) {
-  const t = { sessions: reports.length, calls: 0, actual: {}, byModel: {}, repriced: {}, subagentUsd: 0, firstCallWriteUsd: 0, toolDrivers: new Map() };
+  const t = { sessions: reports.length, calls: 0, actual: {}, byModel: {}, repriced: {}, subagentUsd: 0, firstCallWriteUsd: 0, toolDrivers: new Map(),
+    claudeCodeUsd: 0, claudeCodeSessions: 0, ourUsdForThose: 0, credentials: {} };
   for (const r of reports) {
+    if (r.claudeCodeUsd != null) { t.claudeCodeUsd += r.claudeCodeUsd; t.claudeCodeSessions++; t.ourUsdForThose += r.actual.total || 0; }
+    if (r.credential) t.credentials[r.credential] = (t.credentials[r.credential] || 0) + 1;
     t.calls += r.calls; add(t.actual, r.actual); t.subagentUsd += r.subagentUsd; t.firstCallWriteUsd += r.firstCallWriteUsd;
     for (const [m, v] of Object.entries(r.byModel)) add(t.byModel[m] ??= {}, v);
     for (const [m, v] of Object.entries(r.repriced)) add(t.repriced[m] ??= {}, v);
@@ -139,7 +147,16 @@ const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '-');
 /** Plain-text report for the terminal. */
 export function formatReport(t, { title = 'Claude Code spend' } = {}) {
   const A = t.actual.total || 0;
-  const lines = [`${title}: ${t.sessions} session(s), ${t.calls} API calls, ${$(A)} at list prices`, ''];
+  if (!t.calls) return `${title}: ${t.sessions} session(s) found, but none recorded a billed API call (sessions that ended in an error, or not signed in).`;
+  const lines = [`${title}: ${t.sessions} session(s), ${t.calls} API calls, ${$(A)} at list prices`];
+  if (t.claudeCodeSessions) {
+    const off = t.ourUsdForThose ? Math.abs(t.claudeCodeUsd - t.ourUsdForThose) / t.ourUsdForThose : 0;
+    lines.push(`Claude Code's own total for ${t.claudeCodeSessions === t.sessions ? 'these sessions' : `${t.claudeCodeSessions} of them`}: ${$(t.claudeCodeUsd)}` +
+      (off > 0.05 ? ` (differs by ${Math.round(off * 100)}% from this report: Claude Code also counts things transcripts don't show, such as web searches, and this report reprices every call at today's list prices)` : ' (matches)'));
+  }
+  const creds = Object.keys(t.credentials);
+  if (creds.length && creds.every((c) => /oauth|subscription|claude[_.-]?ai/i.test(c))) lines.push('These sessions ran on a Claude subscription: the dollars are what the same usage would cost on the API. On a plan, it is your usage limits that this spends.');
+  lines.push('');
   lines.push('Where it went:');
   for (const [k, label] of [['write', 'cache writes (new context: tool results, files, your messages)'], ['read', 'cache reads (context re-read every turn)'], ['output', 'output (Claude writing and thinking)'], ['input', 'uncached input']])
     lines.push(`  ${pct(t.actual[k] || 0, A).padStart(4)}  ${$(t.actual[k] || 0).padStart(8)}  ${label}`);

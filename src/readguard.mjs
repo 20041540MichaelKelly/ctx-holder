@@ -20,12 +20,18 @@ const TEXT = /\.(m|c)?jsx?$|\.tsx?$|\.py$|\.go$|\.(rs|java|kt|cs|rb|php|swift|c|
 
 export const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
 
-/** Claude Code's compact Read format: line number, tab, text. */
-const numbered = (lines, from = 0) => lines.map((l, i) => `${from + i + 1}\t${l}`);
+/** What the model sees for a Read: Claude Code numbers the content lines from 1. */
+const numberedTokens = (content) => estimateTokens(content.split('\n').map((l, i) => `${i + 1}\t${l}`).join('\n'));
 
 /**
  * Skeleton of one file conditioned on a task.
  * keepRatio: the most of the file's tokens the view may use (bodies are added best-first).
+ *
+ * Returns {content, shown, tokens, full, opened, hidden}. `content` goes into the Read result's
+ * file.content, which Claude Code numbers 1, 2, 3, … itself, so shown lines cannot keep their
+ * real numbers. Instead every gap is one line that names the hidden lines' real range, the
+ * offset/limit that shows them, and the real number of the next line shown.
+ * `shown`: 0-based line numbers of the file that appear verbatim.
  */
 export function skeletonView(path, text, task, { keepRatio = 0.5 } = {}) {
   const parsed = parseFile(path, text);
@@ -46,28 +52,28 @@ export function skeletonView(path, text, task, { keepRatio = 0.5 } = {}) {
   const order = u.chunks.map((c, i) => i).filter((i) => score[i] > 0).sort((a, b) => score[b] - score[a]);
   const open = new Set();
   const render = () => {
-    const out = [];
+    const out = [], shown = new Set();
     let i = 0;
     while (i < u.lines.length) {
       const c = u.owner[i];
       if (c >= 0 && !open.has(c)) {
         let j = i; while (j + 1 < u.lines.length && u.owner[j + 1] === c) j++;
         const n = j - i + 1;
-        const what = /^lines \d/.test(u.chunks[c].name) ? '' : ` of ${u.chunks[c].name}`;
-        out.push(`${i + 1}-${j + 1}\t⋯ ${n} lines${what} hidden (Read offset=${i + 1} limit=${n})`);
+        const what = /^lines \d/.test(u.chunks[c].name) ? '' : ` ${u.chunks[c].name}`;
+        out.push(`⋯ hidden${what}: lines ${i + 1}-${j + 1} (offset=${i + 1} limit=${n})`);
         i = j + 1;
-      } else { out.push(...numbered([u.lines[i]], i)); i++; }
+      } else { out.push(u.lines[i]); shown.add(i); i++; }
     }
-    return out.join('\n');
+    return { content: out.join('\n'), shown };
   };
-  let body = render();
+  let best = render();
   for (const c of order) {
     open.add(c);
     const next = render();
-    if (estimateTokens(next) > full * keepRatio) { open.delete(c); continue; }
-    body = next;
+    if (numberedTokens(next.content) > full * keepRatio) { open.delete(c); continue; }
+    best = next;
   }
-  return { body, tokens: estimateTokens(body), full, opened: open.size, hidden: u.chunks.length - open.size };
+  return { content: best.content, shown: best.shown, tokens: numberedTokens(best.content), full, opened: open.size, hidden: u.chunks.length - open.size };
 }
 
 /**
@@ -92,18 +98,20 @@ export function guardRead({ session, filePath, relPath, input, text, task, store
     return { output, used: estimateTokens(output), baseline: full, kind: 'reread' };
   }
 
-  // 2) first full read of a large parseable file
+  // 2) first full read of a large parseable file (outline)
   const min = Number(env.CTX_HOLDER_SKELETON_TOKENS ?? 6000);
   const firstLook = !prev; // once Claude has seen a file in this session, later versions come back in full
   if (min > 0 && firstLook && full >= min && PARSEABLE.test(filePath)) {
     const v = skeletonView(relPath, text, task);
     if (v && v.tokens < full * 0.7) {
       store.setReadState(session, filePath, h, 'skeleton');
-      const output = `ctx-holder: ${relPath} is large (${lines} lines, ~${full} tokens), so this is a skeleton (~${v.tokens} tokens): ` +
-        `every line shown is verbatim with its real line number; ${v.hidden} bodies are hidden` +
-        (v.opened ? ` and ${v.opened} that match your request are shown` : '') +
-        `. Read with the offset/limit given to see a hidden body, or Read the whole file again to get all of it.\n\n` + v.body;
-      return { output, used: estimateTokens(output), baseline: full, kind: 'skeleton' };
+      const header = `⋯ [ctx-holder] ${relPath} is large (${lines} lines, ~${full} tokens), so this is an outline (~${v.tokens} tokens). ` +
+        `Shown lines are verbatim but numbered within this outline, not the file: each "⋯ hidden" line gives the real file lines it stands for, ` +
+        `and the shown lines after it continue from the line after that range. ` +
+        `${v.hidden} bodies are hidden` + (v.opened ? `, ${v.opened} matching your request are shown` : '') +
+        `. Read with the offset/limit given for a hidden body, or Read the whole file again to get all of it. The first line shown is line 1.`;
+      const output = header + '\n' + v.content;
+      return { output, used: numberedTokens(output), baseline: full, kind: 'skeleton' };
     }
   }
 

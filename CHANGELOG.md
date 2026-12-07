@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (2026-12-07)
+
+- Fixed: the read guard never reached the model. Claude Code only accepts a replacement in the tool's own output shape and silently kept the full file, while the savings line claimed the saving. The outline now uses Read's own shape, and each hidden body names its real line range.
+- Fixed: the session-start hook could fail with "database is locked" when the MCP server opened the store at the same moment.
+- New end-to-end test (`npm run test:e2e`): the real Claude Code CLI with the plugin, against a local stand-in API that records what reaches the model. Checks the outline, an Edit after it, the re-read note, `context_for` and the session-start line.
+- `ctx-holder cost` shows Claude Code's own recorded total next to its estimate, says when usage ran on a subscription, and no longer prints an empty table when there are no billed calls.
+- Read-guard benchmark re-run in the shipped format: affected reads cost 51.4% of full with follow-ups (was 51.7%).
+
 ## 0.7.0 (2026-12-05)
 
 - Cascade guards: the check must fail before any model runs; an attempt that changes nothing, or edits an existing test, fails.

@@ -1,0 +1,103 @@
+// End-to-end test: the real Claude Code CLI with ctx-holder loaded as a plugin, talking to a
+// local stand-in for the Anthropic API. Checks what actually reaches the model.
+// Skips (exit 0) when the `claude` CLI is not installed. Run: node test/e2e/run.mjs [--verbose]
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startMock } from './mock-anthropic.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const verbose = process.argv.includes('--verbose');
+const claude = process.env.CLAUDE_BIN || 'claude';
+if (spawnSync(claude, ['--version'], { encoding: 'utf8' }).status !== 0) { console.log('e2e skipped: claude CLI not found'); process.exit(0); }
+
+const home = mkdtempSync(join(tmpdir(), 'ctx-e2e-'));
+const proj = join(home, 'proj');
+mkdirSync(join(proj, 'src'), { recursive: true });
+let big = '';
+for (let i = 0; i < 60; i++) {
+  const name = i === 31 ? 'retryWithBackoff' : `helper${i}`;
+  big += `export function ${name}(input) {\n` + Array.from({ length: 8 }, (_, k) => `  const v${k} = input.value${k} * ${i + k} // step ${k} of ${name}`).join('\n') +
+    (i === 31 ? '\n  const delay = backoff(attempt) // retry delay grows' : '') + '\n  return v0\n}\n\n';
+}
+writeFileSync(join(proj, 'src', 'big.js'), big);
+writeFileSync(join(proj, 'src', 'small.js'), 'export const small = 1 // a small file\n'.repeat(150));
+const g = (...a) => execFileSync('git', ['-C', proj, ...a], { stdio: 'pipe' });
+g('init', '-q'); g('config', 'user.email', 'e@e'); g('config', 'user.name', 'e'); g('add', '.'); g('commit', '-qm', 'init');
+
+const BIG = join(proj, 'src', 'big.js'), SMALL = join(proj, 'src', 'small.js');
+const script = [
+  { tool: 'Read', input: { file_path: BIG } },     // 1: large file, first read -> skeleton
+  // 2: edit a line that the outline showed (edits must still work after an outline)
+  { tool: 'Edit', input: { file_path: BIG, old_string: '  const delay = backoff(attempt) // retry delay grows', new_string: '  const delay = backoff(attempt) * 2 // retry delay grows' } },
+  { tool: 'Read', input: { file_path: BIG } },     // 3: full read after the edit -> whole file
+  { tool: 'Read', input: { file_path: SMALL } },   // 4: small file -> full text
+  { tool: 'Read', input: { file_path: SMALL } },   // 5: unchanged re-read -> one-line note
+  { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'retry backoff delay too short', token_budget: 800 } },
+  { text: 'All done.' },
+];
+const mock = await startMock(script, { log: verbose ? (m) => console.error('[mock]', m) : undefined });
+
+// A clean environment: variables from an outer Claude Code (or a hosted session) would change
+// how the inner CLI behaves, e.g. skip plugin MCP servers or wait for organisation settings.
+const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|CCR_|MCP_|ANTHROPIC|OTEL_)/.test(k)));
+const env = {
+  ...base, HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'),
+  ANTHROPIC_BASE_URL: mock.url, ANTHROPIC_API_KEY: 'sk-ant-test-e2e',
+  CTX_HOLDER_DB: join(home, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(home, 'idx'),
+  CTX_HOLDER_SKELETON_TOKENS: '2000', CTX_HOLDER_DUMP_HOOK: process.env.CTX_HOLDER_DUMP_HOOK || '', DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+};
+const args = ['-p', 'the retry backoff delay is too short', '--plugin-dir', root, '--model', 'sonnet',
+  '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
+  '--allowedTools', 'Read,Edit,mcp__plugin_ctx-holder_ctx-holder__context_for'];
+const out = await new Promise((resolve) => {
+  const p = spawn(claude, args, { cwd: proj, env });
+  let so = '', se = '';
+  p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', (c) => (se += c));
+  const timer = setTimeout(() => p.kill('SIGKILL'), 120_000);
+  p.on('close', (code) => { clearTimeout(timer); resolve({ code, so, se }); });
+});
+await mock.close();
+if (verbose) { console.error(out.se.slice(-3000)); }
+
+const main = mock.mainRequests();
+assert.ok(main.length >= 7, `expected 6 model calls, got ${main.length}. stderr: ${out.se.slice(-1500)}\nstdout: ${out.so.slice(-1500)}`);
+
+// tool results as the model received them, in order
+const last = main.at(-1).body.messages;
+const results = [];
+for (const m of last) if (Array.isArray(m.content)) for (const b of m.content) if (b.type === 'tool_result') {
+  results.push(typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join(''));
+}
+const sys = JSON.stringify(main.map((r) => r.body));
+if (process.env.E2E_DUMP) { const j = JSON.stringify(main[0].body); const k = j.indexOf("ctx-holder"); console.error("FIRST-REQ ctx-holder at", k, j.slice(Math.max(0, k - 300), k + 400)); console.error(events.filter((e) => e.subtype === "hook_response").map((e) => JSON.stringify(e).slice(0, 900)).join("\n")); }
+const events = out.so.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+if (process.env.E2E_DUMP) console.error(events.filter((e) => e.type === "system").map((e) => JSON.stringify(e)).join("\n").slice(0, 6000));
+const report = {
+  calls: main.length,
+  sessionStartLine: /call the `context_for` tool/.test(sys),
+  read1: results[0]?.slice(0, 200), read1Len: results[0]?.length, bigLen: big.length,
+  edit: results[1]?.slice(0, 160),
+  read3Len: results[2]?.length,
+  read5: results[4]?.slice(0, 160),
+  ctx: results[5]?.slice(0, 120),
+  systemMessages: events.filter((e) => e.type === 'system' && /ctx-holder/.test(JSON.stringify(e)) && e.subtype !== 'init').map((e) => (e.content || e.output || '').slice(0, 160)),
+};
+console.log(JSON.stringify(report, null, 2));
+
+const { readFileSync } = await import('node:fs');
+assert.ok(report.sessionStartLine, 'SessionStart line reaches the model');
+assert.match(results[0], /outline/, 'first read of the large file is an outline');
+assert.match(results[0], /const delay = backoff\(attempt\)/, 'matching body is shown');
+assert.ok(results[0].length < big.length * 0.7, 'the model received the smaller outline');
+assert.ok(!/error/i.test(results[1]), 'Edit after an outline works: ' + results[1]);
+assert.match(readFileSync(BIG, 'utf8'), /backoff\(attempt\) \* 2/, 'the edit landed in the file');
+assert.ok(results[2].length >= big.length * 0.9, 'a full read after the edit returns the whole file');
+assert.ok(!/unchanged/.test(results[3]), 'first read of the small file is untouched');
+assert.match(results[4], /unchanged since you read it/, 'unchanged re-read becomes a note');
+assert.match(results[5], /Frugal Context/, 'context_for answers through the plugin MCP server');
+assert.ok(!report.systemMessages.some((m) => /locked|error/i.test(m)), 'no hook errors');
+console.log('e2e passed: real Claude Code CLI + ctx-holder plugin');

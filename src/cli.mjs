@@ -92,7 +92,7 @@ async function main() {
       const t = combine(files.map((f) => analyzeSession(f)));
       if (argv.includes('--json')) { console.log(JSON.stringify(t, null, 2)); return; }
       console.log(formatReport(t, { title: sid ? `Session ${sid}` : project ? `Last ${days} days in ${project}` : `Last ${days} days, all projects` }));
-      console.log('\nList prices, checked 2026-12-05; subscription plans bill differently. Ways to cut it: ctx-holder profile advised | ctx-holder run --verify');
+      if (t.calls) console.log('\nList prices, checked 2026-12-05. Ways to cut it: ctx-holder profile advised | ctx-holder run --verify');
       return;
     }
     case 'run': {

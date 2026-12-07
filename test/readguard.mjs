@@ -35,15 +35,30 @@ hook('user-prompt-submit.mjs', { session_id: 'S', cwd: proj, prompt: 'the retry 
 // 1st full read of a large file -> skeleton with the matching body open
 const a = read(file);
 const out = a.hookSpecificOutput.updatedToolOutput;
-assert.match(out, /skeleton/);
+assert.equal(typeof out, 'string', 'no tool_response given: plain text');
+assert.match(out, /outline/);
 assert.match(out, /retryWithBackoff/);
 assert.match(out, /const delay = backoff\(attempt\)/, 'body matching the request is shown');
-assert.match(out, /lines of helper3 hidden \(Read offset=\d+ limit=\d+\)/);
+assert.match(out, /⋯ hidden helper3: lines \d+-\d+ \(offset=\d+ limit=\d+\)/);
 assert.ok(out.length < big.length * 0.7);
-const shown = out.split('\n').find((l) => l.includes('const delay'));
-const [num, ...rest] = shown.split('\t');
-assert.equal(big.split('\n')[Number(num) - 1], rest.join('\t'), 'shown lines are verbatim with real line numbers');
-assert.match(a.systemMessage, /skeleton/);
+// every gap line names real line numbers that agree with the file
+const bigLines = big.split('\n');
+const outLines = out.split('\n').slice(1);
+let fileLine = 1;
+for (const l of outLines) {
+  const m = l.match(/^⋯ hidden.*: lines (\d+)-(\d+) \(offset=/);
+  if (m) { assert.equal(Number(m[1]), fileLine, 'gap starts where the shown run ended'); fileLine = Number(m[2]) + 1; }
+  else { assert.equal(l, bigLines[fileLine - 1], 'shown lines are verbatim'); fileLine++; }
+}
+assert.match(a.systemMessage, /outline/);
+// with Claude Code's real Read output, the replacement keeps its shape
+const shaped = (() => {
+  const r = hook('read-guard.mjs', { session_id: 'S2', cwd: proj, tool_name: 'Read', tool_input: { file_path: file },
+    tool_response: { type: 'text', file: { filePath: file, content: big, numLines: bigLines.length, startLine: 1, totalLines: bigLines.length } } });
+  return JSON.parse(r.stdout).hookSpecificOutput.updatedToolOutput;
+})();
+assert.equal(shaped.type, 'text'); assert.equal(shaped.file.filePath, file); assert.equal(shaped.file.totalLines, bigLines.length);
+assert.equal(shaped.file.numLines, shaped.file.content.split('\n').length); assert.match(shaped.file.content, /outline/);
 
 // 2nd full read -> passes through (Claude asked for all of it)
 assert.equal(read(file), null);

@@ -4,7 +4,7 @@ Michael Kelly · December 2026 (revised 5 December 2026: read guard, cost model,
 
 ## Abstract
 
-Coding agents spend most of their input tokens on code they do not need, and much of their budget on a bigger model than the step requires. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. Because a retrieval tool only helps when the agent calls it, we also add a read guard that needs no cooperation from the agent: a Claude Code hook that replaces the first full read of a large file with a query-conditioned skeleton and an unchanged re-read with a one-line note. Opening every file those 900 commits changed, it cut the affected reads to 52% of their tokens including follow-up reads of hidden code, and all file reads to 69%, at the price of 0.8 extra tool calls per affected file. Since most of an agent's bill is cached context re-read each turn, we give a cost model that shows when that trade pays. Token cuts alone cannot make an Opus run as cheap as a smaller model's, so we add a model cascade judged by the project's own tests. On provider-billed Claude Code runs released by Weinberger and Hozez, a Haiku-then-Sonnet-then-Opus cascade solved all 31 tasks that Opus solved, for 41% of Opus's bill. The implementation is about 1,700 lines of dependency-free JavaScript, shipped as a Claude Code plugin.
+Coding agents spend most of their input tokens on code they do not need, and much of their budget on a bigger model than the step requires. Leading compressors cut this waste with smaller language models, spending model compute to save model compute. We show how far the problem goes with no model at all. Frugal Context combines identifier-aware BM25F, retrieval of similar past commits, import-graph PageRank, query-conditioned skeletons packed by a ratio-greedy knapsack, gzip-based line pruning and a cross-turn content ledger. On 900 real commits from six open-source repositories in four languages, with strict temporal splits and leave-one-repository-out tuning, it included every changed file in a median of 2,132 tokens, against 9,729 for SWE-bench-style whole-file BM25. At a 4,000-token budget it covered 59.9% of the identifiers a commit edited, against 34.4%, and it matched whole-file BM25's coverage at 16,000 tokens using 8,000. Co-change mining, a classic signal, added nothing. Because a retrieval tool only helps when the agent calls it, we also add a read guard that needs no cooperation from the agent: a Claude Code hook that replaces the first full read of a large file with a query-conditioned skeleton and an unchanged re-read with a one-line note. Opening every file those 900 commits changed, it cut the affected reads to 51% of their tokens including follow-up reads of hidden code, and all file reads to 68%, at the price of 0.8 extra tool calls per affected file. Since most of an agent's bill is cached context re-read each turn, we give a cost model that shows when that trade pays. Token cuts alone cannot make an Opus run as cheap as a smaller model's, so we add a model cascade judged by the project's own tests. On provider-billed Claude Code runs released by Weinberger and Hozez, a Haiku-then-Sonnet-then-Opus cascade solved all 31 tasks that Opus solved, for 41% of Opus's bill. The implementation is about 1,700 lines of dependency-free JavaScript, shipped as a Claude Code plugin.
 
 ## 1 Introduction
 
@@ -128,7 +128,7 @@ Within a session, every file block and every expanded body returned is recorded 
 
 `context_for` saves nothing unless the agent calls it. The read guard applies the same ideas to the agent's own `Read` calls, through Claude Code's `PostToolUse` hook, which can replace a built-in tool's result via `updatedToolOutput` ([Claude Code changelog, May 2026](https://scripps-ai-enablement.github.io/sci-ai-enabler/guide/advanced/hooks.html)). It acts only on full reads of text files; a read with an offset or limit is the agent asking for specific lines and is never touched. Per session it keeps, for each path, the content hash last seen and what was sent.
 
-1. **First full read of a large source file** (at least 6,000 estimated tokens, about 24 KB): the skeleton of Section 3.6, every shown line verbatim with its real line number, in Claude Code's own `number<TAB>text` format. Each hidden body is one line giving its name, length and the exact `offset` and `limit` that show it. Bodies are opened best match first against the user's latest prompt, using BM25-style scores with idf over the file's own bodies, until the view reaches half the file's tokens. If the view would still exceed 70% of the file, the file passes through.
+1. **First full read of a large source file** (at least 6,000 estimated tokens, about 24 KB): the skeleton of Section 3.6, every shown line verbatim. Claude Code accepts a replacement only in the tool's own output shape, and for `Read` that is the file's text, which it numbers 1, 2, 3, … itself; shown lines therefore cannot keep their real numbers. Each hidden body becomes one line giving its name, its real line range and the exact `offset` and `limit` that show it, so the real position of every shown line can be recovered. An earlier version returned plain text with real line numbers; an end-to-end test (Section 4) found that Claude Code silently discards a replacement of the wrong shape and sends the original file. Bodies are opened best match first against the user's latest prompt, using BM25-style scores with idf over the file's own bodies, until the view reaches half the file's tokens. If the view would still exceed 70% of the file, the file passes through.
 2. **Re-read of an unchanged file**, after a full read in the same session: a one-line note that the earlier result is still current. Claude Code returned a similar stub itself until v2.1.317 removed it ([wmedia, 2026](https://wmedia.es/en/tips/claude-code-rereading-same-file-tokens)).
 3. **Everything else passes through.** In particular, a second full read after a skeleton or a note returns the whole file, so the agent can never be stuck behind the guard, and a file the agent has already seen comes back in full after it changes.
 
@@ -155,13 +155,15 @@ The parser uses regular expressions with brace matching for JavaScript, TypeScri
 
 The MCP server gains one tool, `context_for(task, token_budget, dedupe)`. Each file's terms and imports are cached by path, modification time and size, and the cache is saved to disk, so a new session reloads it instead of re-parsing. Parse trees and text are reloaded only for the few files that get packed. History is read incrementally from the last cached `HEAD` when that commit is still an ancestor. The index is built in the background when the server starts, so the first call does not wait for it.
 
+**End-to-end test.** Unit tests call the hooks directly, which cannot show what Claude Code does with their output. The repository therefore includes an end-to-end test (`test/e2e/`) that runs the real Claude Code CLI (2.1.337) with the plugin loaded, against a local stand-in for the Anthropic API. The stand-in plays a fixed script of tool calls and records every request, so the test checks what actually reached the model. It found two faults that the unit tests had missed. The read guard's replacement was being discarded for having the wrong shape, as described in Section 3.9, while its savings message still claimed the saving. And the session-start hook sometimes failed with "database is locked" when it and the MCP server opened the store at the same moment. Both are fixed, and the test now checks that the outline reaches the model, that an `Edit` anchored on an outline line succeeds, that an unchanged re-read becomes a note, that `context_for` answers through the plugin's server, and that no hook reports an error.
+
 Speed was the main problem on large repositories, so this revision profiled it. On VS Code (22,330 tracked files, 11,024 indexed), the original code needed 33.7 s per call when started fresh. Identifier splitting took the largest share of the time. We now memoise identifier terms, score BM25F from postings lists rather than every document, skip the two benchmark-only BM25 indexes in the live tool, run PageRank over compressed sparse rows, and memoise pruned bodies. A cold call now takes about 23 to 29 s, a fresh process with the disk cache about 5 s, and a repeat call in a running server about 1 s. On express and flask, cold calls take 0.6 to 0.7 s and warm ones 0.4 to 0.5 s, including `git` and process start-up. All published rankings and packed results are unchanged by these optimisations; we re-ran the benchmark at pinned revisions (`bench/revs.json`) and the summary differs only in a mean token count's third decimal place.
 
 The benchmark (`bench/run.mjs`, `tune.mjs`, `report.mjs`) and its raw results live in the same repository, so every number in Section 5 can be regenerated with three commands.
 
 ## 5 Evaluation
 
-On 900 real commits from six repositories, Frugal Context put the code a change needed into context with far fewer tokens than whole-file BM25. It needed a median of 2,132 tokens to include every changed file, against 9,729. At any fixed budget it covered more files and more of the edited code. Replayed on the same commits, the read guard cut the agent's own reads of the changed files to 69% of their tokens, follow-up reads included.
+On 900 real commits from six repositories, Frugal Context put the code a change needed into context with far fewer tokens than whole-file BM25. It needed a median of 2,132 tokens to include every changed file, against 9,729. At any fixed budget it covered more files and more of the edited code. Replayed on the same commits, the read guard cut the agent's own reads of the changed files to 68% of their tokens, follow-up reads included.
 
 ### 5.1 Setup
 
@@ -253,16 +255,16 @@ To test the read guard without a model, we replay what an agent does when it ope
 | File reads | 1,224 |
 | Reads the guard changes (6,000+ tokens) | 32% of reads, 65% of read tokens |
 | Mean size of those files | 10,024 tokens |
-| First view, share of full tokens | 47.7% |
-| Edited lines visible in the first view (mean) | 70.0% |
-| Reads with every edited line visible at once | 53.6% |
-| With follow-up reads of every hidden edited body | 51.7% of full tokens |
-| Follow-up reads per affected file (mean) | 0.79 |
-| All 1,224 reads together, with follow-ups | 68.6% of full tokens |
+| First view, share of full tokens | 47.6% |
+| Edited lines visible in the first view (mean) | 70.6% |
+| Reads with every edited line visible at once | 54.9% |
+| With follow-up reads of every hidden edited body | 51.4% of full tokens |
+| Follow-up reads per affected file (mean) | 0.76 |
+| All 1,224 reads together, with follow-ups | 68.4% of full tokens |
 
-Conditioning on the request matters. With no request, the guard shows signatures only: the first view falls to 28.4% of the file but shows 24.7% of the edited lines, and seeing them all needs 1.65 follow-up reads per file. The 50% cap on the view trades tokens against follow-ups. At 35% the affected reads cost 43.6% of full tokens with 1.12 follow-ups; at 65% they cost 62.6% with 0.55. The 6,000-token threshold and the 50% cap were set before this measurement and not tuned; at a 3,000-token threshold the guard changes 48% of reads and all reads fall to 62.6% of their tokens, and at 12,000 it changes 8% and they fall to 87.2%.
+Conditioning on the request matters. With no request, the guard shows signatures only: the first view falls to 27.2% of the file but shows 24.7% of the edited lines, and seeing them all needs 1.65 follow-up reads per file. The 50% cap on the view trades tokens against follow-ups. At 35% the affected reads cost 42.9% of full tokens with 1.08 follow-ups; at 65% they cost 62.0% with 0.57. The 6,000-token threshold and the 50% cap were set before this measurement and not tuned; at a 3,000-token threshold the guard changes 48% of reads and all reads fall to 62.3% of their tokens, and at 12,000 it changes 8% and they fall to 87.1%.
 
-The saving varies by repository. In flask and requests, about half the changed files are large and the guard shows 77% to 78% of edited lines up front. In cobra and gin, edited code is more often hidden (52% and 54% shown), and with follow-ups those reads cost 57% and 61% of full.
+The saving varies by repository. In flask and requests, about half the changed files are large and the guard shows 77% to 79% of edited lines up front. In cobra and gin, edited code is more often hidden (52% and 54% shown), and with follow-ups those reads cost 57% and 61% of full.
 
 ## 6 Discussion, limitations and threats to validity
 
@@ -286,13 +288,13 @@ The largest saving comes from refusing the all-or-nothing choice of whole-file p
 
 $$S\,(1.25 + r\,T) > E\,(r\,P + o\,c)$$
 
-where c is the output tokens per extra call. Cache reads cost 0.1x base input on most models, 0.05x on Claude Opus 5.5 and Sonnet 5.5, and 0.025x on the Fable and Mythos 5.x models ([Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en)). For the read guard's measured means (S = 4,840, E = 0.79), with c = 60 output tokens at o = 5, the break-even prefix is:
+where c is the output tokens per extra call. Cache reads cost 0.1x base input on most models, 0.05x on Claude Opus 5.5 and Sonnet 5.5, and 0.025x on the Fable and Mythos 5.x models ([Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing?hl=en)). For the read guard's measured means (S = 4,868, E = 0.76), with c = 60 output tokens at o = 5, the break-even prefix is:
 
 | Cache-read multiplier r | Session ends right after (T = 0) | T = 10 | T = 30 |
 | --- | --- | --- | --- |
-| 0.1 | 74k tokens | 135k | 258k |
-| 0.05 | 148k | 209k | 332k |
-| 0.025 | 295k | 357k | 480k |
+| 0.1 | 77k tokens | 141k | 269k |
+| 0.05 | 154k | 218k | 346k |
+| 0.025 | 308k | 372k | 499k |
 
 Below these prefix sizes the guard lowers the bill, above them it raises it. On these assumptions it is most likely to pay early in a session and on models with cheaper cache reads, where an extra turn costs less, and least likely near a full context window in a session about to end. The model leaves out two effects that Weinberger and Hozez found to dominate: changes in the agent's trajectory beyond the follow-up reads we count, and latency. Only a billed end-to-end run can settle them, which is why it heads the future work. The `context_for` savings in Section 5.4 face the same arithmetic. There the extra cost is one tool call that may replace several reads, which would make E negative; we have not measured how often it does.
 

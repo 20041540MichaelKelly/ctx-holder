@@ -35,6 +35,8 @@ const lines = [
   { type: 'assistant', message: { id: 'm2', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'done' }], usage: u(10000, 20000, 300) } },
   { type: 'assistant', message: { id: 'm3', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }], usage: u(100, 30000, 50) } },
 ];
+lines.push({ type: 'api-request-route', provider: 'anthropic', credential: 'oauth' });
+lines.push({ type: 'cost-state', totalCostUSD: 999 }); // replaced below once the real total is known
 writeFileSync(join(pdir, 'sess1.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
 mkdirSync(join(pdir, 'sess1', 'subagents'), { recursive: true });
 writeFileSync(join(pdir, 'sess1', 'subagents', 'agent-a.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 's1', model: 'claude-haiku-5-5', content: [], usage: u(5000, 1000, 200) } }) + '\n');
@@ -48,7 +50,12 @@ assert.ok(rep.repriced.sonnet.total < rep.actual.total && rep.repriced.haiku.tot
 const read = rep.toolDrivers.find((d) => d.tool === 'Read');
 assert.equal(read.tokens, 10000);
 assert.ok(Math.abs(read.usd - (10000 / 1e6) * (5 + 0.2 * 1)) < 1e-9, 'written once, re-read by the one later call');
-const txt = formatReport(combine([rep]));
+assert.equal(rep.claudeCodeUsd, 999); assert.equal(rep.credential, 'oauth');
+let txt = formatReport(combine([rep]));
+assert.match(txt, /differs by/); assert.match(txt, /subscription/);
+lines[lines.length - 1].totalCostUSD = rep.actual.total; // Claude Code's total covers the main transcript (subagents are in their own files)
+writeFileSync(join(pdir, 'sess1.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+txt = formatReport(combine([analyzeSession(join(pdir, 'sess1.jsonl'))]));
 assert.match(txt, /cache writes/); assert.match(txt, /all on sonnet/);
 const cli = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'cost', '--all', '--days', '3650'], { env, encoding: 'utf8' });
 assert.match(cli.stdout, /1 session\(s\), 4 API calls/, cli.stdout + cli.stderr);

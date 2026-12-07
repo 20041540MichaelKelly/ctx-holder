@@ -1,69 +1,69 @@
 {
   "threshold": 6000,
   "affectedMeanFull": 10023.712820512821,
-  "affectedMeanToAll": 5183.471794871795,
-  "affectedMeanView": 4785.110256410257,
+  "affectedMeanToAll": 5155.8128205128205,
+  "affectedMeanView": 4768.397435897436,
   "fileReads": 1224,
   "affectedShare": 0.31862745098039214,
   "affectedTokenShare": 0.6501307662807595,
   "task": {
-    "viewOverFull": 0.47737902532661014,
-    "medianViewOverFull": 0.49779179810725555,
-    "coveredMean": 0.7002870523213983,
-    "allCoveredShare": 0.5358974358974359,
-    "toAllOverFull": 0.5171209398840902,
-    "extraReadsMean": 0.7871794871794872
+    "viewOverFull": 0.4757116969811074,
+    "medianViewOverFull": 0.4978334135772749,
+    "coveredMean": 0.7061439217604408,
+    "allCoveredShare": 0.5487179487179488,
+    "toAllOverFull": 0.5143615856553485,
+    "extraReadsMean": 0.7615384615384615
   },
   "blind": {
-    "viewOverFull": 0.28432706239153926,
+    "viewOverFull": 0.27224980354277856,
     "coveredMean": 0.2467603791434596,
     "allCoveredShare": 0.09230769230769231,
-    "toAllOverFull": 0.3701555900265217,
+    "toAllOverFull": 0.35807833117776106,
     "extraReadsMean": 1.646153846153846
   },
-  "allReadsTokenRatioFirstView": 0.6602280252611916,
-  "allReadsTokenRatioToAll": 0.6860654666259106,
+  "allReadsTokenRatioFirstView": 0.6591440438062883,
+  "allReadsTokenRatioToAll": 0.6842715255467388,
   "perRepo": {
     "express": {
       "reads": 189,
       "affected": 53,
-      "viewOverFull": 0.47121343019267586,
-      "toAllOverFull": 0.4885206754130921,
-      "coveredMean": 0.7997141223556318
+      "viewOverFull": 0.4670487846180782,
+      "toAllOverFull": 0.48326822785863743,
+      "coveredMean": 0.8025728987993139
     },
     "flask": {
       "reads": 250,
       "affected": 126,
-      "viewOverFull": 0.47447327150158786,
-      "toAllOverFull": 0.5011046189600811,
-      "coveredMean": 0.7662932470196314
+      "viewOverFull": 0.4730513348162522,
+      "toAllOverFull": 0.49842413582965023,
+      "coveredMean": 0.7910804257516317
     },
     "cobra": {
       "reads": 211,
       "affected": 95,
-      "viewOverFull": 0.495384322099989,
-      "toAllOverFull": 0.5689607696262591,
-      "coveredMean": 0.5199734131138443
+      "viewOverFull": 0.4942299212234531,
+      "toAllOverFull": 0.5655408931346364,
+      "coveredMean": 0.5166760671849194
     },
     "hono": {
       "reads": 195,
       "affected": 8,
-      "viewOverFull": 0.34920903715620283,
-      "toAllOverFull": 0.41240139423958905,
+      "viewOverFull": 0.34860223247675093,
+      "toAllOverFull": 0.41179458956013715,
       "coveredMean": 0.5520833333333334
     },
     "requests": {
       "reads": 192,
       "affected": 93,
-      "viewOverFull": 0.47169358064063743,
-      "toAllOverFull": 0.49141159421795383,
-      "coveredMean": 0.776862872878053
+      "viewOverFull": 0.4696302336815096,
+      "toAllOverFull": 0.48994296903810897,
+      "coveredMean": 0.7695803704342602
     },
     "gin": {
       "reads": 187,
       "affected": 15,
-      "viewOverFull": 0.49314056124573236,
-      "toAllOverFull": 0.6079919227246232,
+      "viewOverFull": 0.4933279207261221,
+      "toAllOverFull": 0.6081792822050129,
       "coveredMean": 0.5407843137254902
     }
   }

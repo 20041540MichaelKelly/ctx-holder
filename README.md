@@ -46,6 +46,7 @@ Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings t
 git clone https://github.com/20041540MichaelKelly/ctx-holder.git
 cd ctx-holder
 npm test                        # all tests should pass
+npm run test:e2e                # the real Claude Code CLI against a local stand-in API (needs `claude`)
 node scripts/install.mjs        # registers the MCP server + hooks (backs up ~/.claude/settings.json)
 ```
 
@@ -56,7 +57,7 @@ Undo it with `node scripts/uninstall.mjs`. Use either the plugin or the manual i
 
 Once installed, it works on its own. Three things happen:
 
-**1. Big files arrive as outlines.** The first time Claude reads a large source file (about 6,000 tokens or more) in a session, it gets every signature with real line numbers, plus the function bodies that match your request. Hidden bodies say exactly which lines to read. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
+**1. Big files arrive as outlines.** The first time Claude reads a large source file (about 6,000 tokens or more) in a session, it gets every line outside function bodies, plus the bodies that match your request. Each hidden body is one line saying which file lines it covers and how to read them. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
 
 **2. Unchanged files aren't sent twice.** If Claude re-reads a file it already has and the file hasn't changed, it gets a one-line note instead of the whole file. Claude Code itself stopped doing this in v2.1.317. If Claude reads it once more, it gets the file, so it can never get stuck. Compaction and `/clear` reset this.
 
@@ -178,9 +179,9 @@ Honest caveats: tokens are estimated at 4 characters per token. The task descrip
 | --- | --- | --- |
 | Reads it changes (files of 6,000+ tokens) | | 32% of reads, holding 65% of read tokens |
 | Tokens for those reads, first view | 100% | **48%** |
-| Edited lines visible in the first view | 100% | 70% on average |
-| Tokens including follow-up reads of every hidden edited body | 100% | **52%** (0.8 extra reads per file) |
-| All file reads together | 100% | **69%** |
+| Edited lines visible in the first view | 100% | 71% on average |
+| Tokens including follow-up reads of every hidden edited body | 100% | **51%** (0.8 extra reads per file) |
+| All file reads together | 100% | **68%** |
 
 ## Memory tools
 

@@ -1,6 +1,6 @@
 {
   "name": "ctx-holder",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Spend fewer tokens in Claude Code: model-free context selection (BM25F, git history, import graph, skeletons, knapsack) plus long-term project memory. MCP server + hooks, zero dependencies.",
   "type": "module",
   "engines": {
@@ -20,7 +20,8 @@
     "uninstall-claude": "node --no-warnings scripts/uninstall.mjs",
     "bench:figures": "python3 bench/figures.py",
     "bench:readguard": "node --no-warnings bench/readguard.mjs 6000",
-    "bench:billed": "node --no-warnings bench/billed.mjs"
+    "bench:billed": "node --no-warnings bench/billed.mjs",
+    "test:e2e": "node --no-warnings test/e2e/run.mjs"
   },
   "license": "MIT",
   "author": "Michael Kelly (https://github.com/20041540MichaelKelly)",

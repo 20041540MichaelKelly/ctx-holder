@@ -56,8 +56,7 @@ for (const repo of REPOS) {
           if (!v || v.tokens >= full * 0.7) { row[label] = null; continue; } // guard passes the file through
           // which lines are hidden: rebuild the same view's ownership
           const u = unitize(parseFile(file, text));
-          const shownLines = new Set();
-          for (const l of v.body.split('\n')) { const m = l.match(/^(\d+)\t/); if (m) shownLines.add(Number(m[1]) - 1); }
+          const shownLines = v.shown;
           let covered = 0; const needChunks = new Set();
           for (const i of edited) {
             if (i >= u.lines.length) { covered++; continue; }

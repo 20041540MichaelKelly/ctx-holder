@@ -39,14 +39,22 @@ function defaultDbPath() {
   return process.env.CTX_HOLDER_DB || join(homedir(), '.ctx-holder', 'memory.db');
 }
 
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export class Store {
   constructor({ dbPath = defaultDbPath(), project } = {}) {
     if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-    this.db = new DatabaseSync(dbPath);
+    // The MCP server and several hooks open this file at the same moment when a session
+    // starts. Wait for locks (set first: switching to WAL itself needs a lock), and retry the
+    // one-time schema set-up if another process holds it.
+    this.db = new DatabaseSync(dbPath, { timeout: 8000 });
+    this.db.exec('PRAGMA busy_timeout = 8000;');
     this.project = project || resolveProject();
+    for (let attempt = 0; ; attempt++) {
+      try { this.db.exec('PRAGMA journal_mode = WAL;'); break; }
+      catch (e) { if (!/locked|busy/i.test(e.message) || attempt >= 20) throw e; sleepMs(50 + attempt * 25); }
+    }
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 3000;
       CREATE TABLE IF NOT EXISTS memories (
         id INTEGER PRIMARY KEY,
         project TEXT NOT NULL,
