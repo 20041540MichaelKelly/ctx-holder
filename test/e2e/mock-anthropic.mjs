@@ -43,7 +43,9 @@ export function startMock(script, { log = () => {} } = {}) {
       // Side requests (titles, summaries) carry no tools: answer them with text, keep the script for the main loop.
       const main = Array.isArray(body.tools) && body.tools.length > 0;
       if (!main) { if (body.stream === false) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 'msg_side', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } })); } return reply(res, { text: 'ok' }, body.model); }
-      const step = script[i] ?? { text: 'done' };
+      const s0 = script[i] ?? { text: 'done' };
+      // an input may be computed from the request, e.g. to write into whatever directory Claude Code runs in
+      const step = typeof s0.input === 'function' ? { ...s0, input: s0.input(body) } : s0;
       i++;
       // A real model takes seconds per turn; `delayMs` gives Claude Code that time (e.g. to
       // flush its transcript) where a step depends on what happened in the turn before.

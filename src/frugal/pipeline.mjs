@@ -148,12 +148,12 @@ export class RepoIndex {
   }
 
   /** Pack the top-ranked files into a budget with skeletons and query-conditioned bodies. */
-  pack(query, ranking, budget, { topK = 30, gamma = 2, alpha = 0.35, prune = null, minDensity = 0, terms = null } = {}) {
+  pack(query, ranking, budget, { topK = 30, gamma = 2, alpha = 0.35, prune = null, minDensity = 0, terms = null, chunkMix = 0 } = {}) {
     const q = terms || codeTerms(query);
     const top = ranking.slice(0, topK);
     const mx = top.length ? top[0][1] : 1;
     const files = top.map(([path, s]) => ({ path, p: Math.pow(s / mx, gamma), unit: this.unit(path), chunkScores: this.chunkScores(path, q) }));
-    return packBudget(files, budget, { alpha, prune, minDensity });
+    return packBudget(files, budget, { alpha, prune, minDensity, chunkMix });
   }
 
   packWhole(ranking, budget) {

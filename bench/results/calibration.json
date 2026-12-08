@@ -1,0 +1,47 @@
+{
+ "claude-haiku-4-5 Read": {
+  "n": 308,
+  "bytesPerToken": 2.94,
+  "ci95": [
+   2.81,
+   3.12
+  ],
+  "overheadTokens": 67
+ },
+ "claude-haiku-4-5 Bash": {
+  "n": 459,
+  "bytesPerToken": 2.3,
+  "ci95": [
+   2.23,
+   2.4
+  ],
+  "overheadTokens": -36
+ },
+ "claude-sonnet-5 Read": {
+  "n": 17,
+  "bytesPerToken": 2.1,
+  "ci95": [
+   1.33,
+   2.69
+  ],
+  "overheadTokens": -26
+ },
+ "claude-sonnet-5 Bash": {
+  "n": 155,
+  "bytesPerToken": 1.91,
+  "ci95": [
+   1.82,
+   2.03
+  ],
+  "overheadTokens": -39
+ },
+ "claude-opus-4-8 Bash": {
+  "n": 13,
+  "bytesPerToken": 1.77,
+  "ci95": [
+   1.68,
+   2.39
+  ],
+  "overheadTokens": -175
+ }
+}

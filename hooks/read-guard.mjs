@@ -1,10 +1,11 @@
 #!/usr/bin/env -S node --no-warnings
 // PostToolUse hook for the built-in Read tool. See src/readguard.mjs for what it does.
 // Off switches: CTX_HOLDER_READ_GUARD=0 (all), CTX_HOLDER_DEDUPE_READS=0, CTX_HOLDER_SKELETON_TOKENS=0.
+// CTX_HOLDER_GUARD_COST_AWARE=0 outlines regardless of how big the conversation already is.
 import { readFileSync, statSync } from 'node:fs';
 import { relative, isAbsolute, resolve } from 'node:path';
 import { readHookInput, openStore, safeMain } from './_common.mjs';
-import { guardRead } from '../src/readguard.mjs';
+import { guardRead, promptState } from '../src/readguard.mjs';
 import { fmtTok } from '../src/savings.mjs';
 
 safeMain(async () => {
@@ -23,7 +24,7 @@ safeMain(async () => {
     const rel = relative(store.project, filePath);
     const relPath = rel && !rel.startsWith('..') ? rel : filePath;
     const task = store.getKV('prompt:' + input.session_id) || '';
-    const r = guardRead({ session: input.session_id, filePath, relPath, input: ti, text, task, store });
+    const r = guardRead({ session: input.session_id, filePath, relPath, input: ti, text, task, store, getState: () => promptState(input.transcript_path) });
     if (!r) return;
     // Claude Code only accepts a replacement in the tool's own output shape; for Read that is
     // {type: 'text', file: {filePath, content, numLines, startLine, totalLines}}.

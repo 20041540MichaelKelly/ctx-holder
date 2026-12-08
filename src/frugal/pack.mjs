@@ -154,8 +154,13 @@ export function packBudget(files, budget, opts = {}) {
   return res;
 }
 
-function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = null, prune = null, minDensity = 0 } = {}) {
+function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = null, prune = null, minDensity = 0, chunkMix = 0 } = {}) {
   const order = [];
+  // chunkMix > 0: a body's value also counts its own match against the best body anywhere
+  // (function-level ranking), so a strong body in a lower-ranked file can beat weak ones above it.
+  let maxCS = 0;
+  if (chunkMix > 0) for (const f of files) for (const x of f.chunkScores) if (x > maxCS) maxCS = x;
+  const g = (s, c) => (chunkMix > 0 && maxCS > 0 ? s.f.chunkScores[c] / maxCS : 0);
   const st = files.map((f) => {
     const skelText = renderFile(f.unit, new Set());
     const sc = f.chunkScores;
@@ -177,13 +182,13 @@ function packOnce(files, budget, { alpha = 0.35, floor = 0.1, mmr = 0, sim = nul
         for (let c = 0; c < n; c++) {
           const k = s.skelCost + cost(s, c);
           if (k > left) continue;
-          const r = (vS + p * (1 - alpha) * s.share[c]) / k;
+          const r = (vS + (1 - alpha) * ((1 - chunkMix) * p * s.share[c] + chunkMix * g(s, c))) / k;
           if (!best || r > best.r) best = { r, i, kind: 'both', c };
         }
       } else {
         for (let c = 0; c < n; c++) {
           if (s.chosen.has(c) || cost(s, c) > left) continue;
-          const r = (p * (1 - alpha) * s.share[c]) / cost(s, c);
+          const r = ((1 - alpha) * ((1 - chunkMix) * p * s.share[c] + chunkMix * g(s, c))) / cost(s, c);
           if (!best || r > best.r) best = { r, i, kind: 'chunk', c };
         }
       }

@@ -1,6 +1,6 @@
 {
   "name": "ctx-holder",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Spend fewer tokens in Claude Code: model-free context selection (BM25F, git history, import graph, skeletons, knapsack) plus long-term project memory. MCP server + hooks, zero dependencies.",
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "start": "node --no-warnings src/server.mjs",
-    "test": "node --no-warnings test/smoke.mjs && node --no-warnings test/frugal.mjs && node --no-warnings test/readguard.mjs && node --no-warnings test/cost.mjs && node --no-warnings test/repos.mjs",
+    "test": "node --no-warnings test/smoke.mjs && node --no-warnings test/frugal.mjs && node --no-warnings test/readguard.mjs && node --no-warnings test/cost.mjs && node --no-warnings test/repos.mjs && node --no-warnings test/bench-agent.mjs",
     "install-claude": "node --no-warnings scripts/install.mjs",
     "bench:signals": "node --no-warnings bench/run.mjs signals",
     "bench:tune": "node --no-warnings bench/tune.mjs",
@@ -23,6 +23,10 @@
     "bench:billed": "node --no-warnings bench/billed.mjs",
     "test:e2e": "node --no-warnings test/e2e/run.mjs",
     "bench:agent": "node --no-warnings bench/agent/ab.mjs",
+    "bench:wording": "node --no-warnings bench/vague.mjs && node --no-warnings bench/vague.mjs --report",
+    "bench:auto": "node --no-warnings bench/auto.mjs && node --no-warnings bench/auto.mjs --report",
+    "bench:chunks": "node --no-warnings bench/chunks.mjs && node --no-warnings bench/chunks.mjs --report",
+    "bench:calibrate": "node --no-warnings bench/calibrate-aeb.mjs",
     "bench:adaptive": "node --no-warnings bench/adaptive.mjs && node --no-warnings bench/adaptive-report.mjs",
     "bench:crossrepo": "node --no-warnings --max-old-space-size=10000 bench/crossrepo.mjs && node --no-warnings bench/crossrepo-report.mjs 1"
   },

@@ -11,6 +11,8 @@
 // Shown lines are verbatim, so edits anchored on them still apply. Partial reads
 // (offset/limit) are never touched.
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
+import { priceOf } from './pricing.mjs';
 import { parseFile } from './frugal/parse.mjs';
 import { unitize } from './frugal/pack.mjs';
 import { codeTerms, termFreq, estimateTokens } from './frugal/tokenize.mjs';
@@ -81,7 +83,51 @@ export function skeletonView(path, text, task, { keepRatio = 0.5 } = {}) {
  * Returns { output, used, baseline, kind, state } or null to leave the result untouched.
  * store: has getReadState/setReadState. env: thresholds.
  */
-export function guardRead({ session, filePath, relPath, input, text, task, store, env = process.env }) {
+/**
+ * Where the conversation stands, from its transcript: the prompt size of the latest API call
+ * (input + cache writes + cache reads, in real tokens), its model, and how many calls so far.
+ */
+export function promptState(transcriptPath) {
+  let text;
+  try { if (!transcriptPath || statSync(transcriptPath).size > 64e6) return null; text = readFileSync(transcriptPath, 'utf8'); } catch { return null; }
+  const ids = new Set(text.match(/"id":"msg_[A-Za-z0-9]+"/g) || []);
+  const lines = text.trimEnd().split('\n');
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 400; i--) {
+    if (!lines[i].includes('"usage"')) continue;
+    try {
+      const m = JSON.parse(lines[i]).message;
+      if (!m?.usage || m.model === '<synthetic>') continue;
+      const u = m.usage;
+      return { prefix: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), model: m.model, calls: ids.size };
+    } catch { /* partial line */ }
+  }
+  return null;
+}
+
+// From the read guard benchmark (PAPER.md 5.7): follow-up reads per outlined file, and the share of
+// the full file they bring back. Outline sizes are in estimated tokens (characters / 4); 3
+// characters per real token is the most conservative tool-output figure measured (PAPER.md 5.10).
+const FOLLOW_UPS = 0.76, FOLLOW_UP_SHARE = 0.038, CHARS_PER_TOKEN = 3, CALL_OUTPUT = 60;
+
+/**
+ * Does an outline lower the bill here? The cost model of PAPER.md section 6:
+ *   S (w + r T) > E (r P + o c)
+ * S: real tokens kept out of context, T: turns left (estimated as the turns so far, the median
+ * guess for a process of unknown length), P: current prompt, E: follow-up reads, c: their output
+ * tokens; w, r, o: cache-write, cache-read and output prices relative to base input.
+ * Unknown model or no transcript: yes (the guard's behaviour before this check).
+ */
+export function outlinePays({ full, outline, state, env = process.env }) {
+  if (env.CTX_HOLDER_GUARD_COST_AWARE === '0' || !state) return true;
+  const p = priceOf(state.model);
+  if (!p) return true;
+  const S = Math.max(0, full - outline - FOLLOW_UP_SHARE * full) * (4 / CHARS_PER_TOKEN);
+  const T = Math.min(50, state.calls);
+  const w = p.w5m / p.in, r = p.read / p.in, o = p.out / p.in;
+  return S * (w + r * T) > FOLLOW_UPS * (r * state.prefix + o * CALL_OUTPUT);
+}
+
+export function guardRead({ session, filePath, relPath, input, text, task, store, env = process.env, getState = null }) {
   if (!session || !filePath || text == null) return null;
   if (input.offset != null || input.limit != null || input.pages != null) return null; // deliberate partial read
   if (!TEXT.test(filePath)) return null;
@@ -103,7 +149,7 @@ export function guardRead({ session, filePath, relPath, input, text, task, store
   const firstLook = !prev; // once Claude has seen a file in this session, later versions come back in full
   if (min > 0 && firstLook && full >= min && PARSEABLE.test(filePath)) {
     const v = skeletonView(relPath, text, task);
-    if (v && v.tokens < full * 0.7) {
+    if (v && v.tokens < full * 0.7 && outlinePays({ full, outline: v.tokens, state: getState?.(), env })) {
       store.setReadState(session, filePath, h, 'skeleton');
       const header = `⋯ [ctx-holder] ${relPath} is large (${lines} lines, ~${full} tokens), so this is an outline (~${v.tokens} tokens). ` +
         `Shown lines are verbatim but numbered within this outline, not the file: each "⋯ hidden" line gives the real file lines it stands for, ` +

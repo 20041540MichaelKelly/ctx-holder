@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-08)
 
+- **Cost-aware read guard.** Before outlining a big file, the guard reads the conversation's current size and model from the transcript and applies the paper's cost model: late in a long session on an expensive model, where a follow-up read would cost more than the outline saves, it sends the full file. `CTX_HOLDER_GUARD_COST_AWARE=0` turns the check off.
+- **Real token counts.** `ctx-holder cost` and `ctx-holder savings` measure characters per real token from your own transcripts (each call's usage against the exact tool results) and say how far the 4-characters estimate is off. On PointFive's billed runs, newer models used about 2 characters per token in tool output (paper 5.10).
+- **Automatic first-prompt context, opt-in** (`CTX_HOLDER_AUTO_CONTEXT=1`): packed code for a new task without a `context_for` call, once per task. Off by default: on the benchmark only 30% of those tokens came from the files the change needed, and no gate fixed that (paper 5.11).
+- **Benchmark honesty:** with code names removed from the commit messages, Recall@5 falls from 85% to 70% (paper 5.12). Pseudo-relevance feedback still hurts there; function-level ranking lowered evidence recall (paper 5.13). Neither ships.
+- **Paid A/B harness:** new arms `auto`, `opus-check` and `cascade` (the model cascade against Opus, both told which test must pass), and `--prompt issue` to prompt with the linked GitHub issue. All arms checked against the stand-in API, including a do-nothing control for the cascade.
 - `bench/agent/`: an A/B harness for real, paid Claude Code runs with and without ctx-holder, on 144 verified bug-fix tasks from five Python projects (new tests fail before the fix and pass after; all 144 score as solved when the known fix is applied through Claude Code). Fresh clone and empty config per run, hidden tests, spend caps, resumable, paired report with confidence intervals. The analysis is fixed in advance in the paper (section 8). Not yet run: it needs an API key.
 
 ## 0.10.0 (2026-12-07)

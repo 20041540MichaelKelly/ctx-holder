@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { skeletonView } from '../src/readguard.mjs';
+import { skeletonView, outlinePays, promptState } from '../src/readguard.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const proj = mkdtempSync(join(tmpdir(), 'ctxrg-'));
@@ -87,6 +87,27 @@ const st = new Store({ dbPath: env.CTX_HOLDER_DB, project: proj });
 const t = st.savingsTotal({ session: 'S' });
 st.close();
 assert.ok(t.calls >= 3 && t.saved > 0);
+
+// cost-aware guard: early in a session an outline pays; near a full context on Opus it doesn't
+const ps = (model, prefix, calls) => ({ model, prefix, calls });
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-sonnet-5-5', 20000, 5) }), true);
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-5', 600000, 10) }), false);
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: null }), true, 'no transcript: outline as before');
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('some-unknown-model', 9e6, 1) }), true, 'unknown prices: outline as before');
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-5', 600000, 10), env: { CTX_HOLDER_GUARD_COST_AWARE: '0' } }), true);
+// promptState reads the latest call's prompt size from the transcript; through the hook, a big prompt means the full file
+const tpath = join(proj, 'transcript.jsonl');
+const usage = (r) => ({ input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: r, output_tokens: 50 });
+writeFileSync(tpath, [
+  { type: 'assistant', message: { id: 'msg_1', model: 'claude-opus-5-5', usage: usage(1000) } },
+  { type: 'assistant', message: { id: 'msg_2', model: 'claude-opus-5-5', usage: usage(700000) } },
+  { type: 'assistant', message: { id: 'msg_2', model: 'claude-opus-5-5', usage: usage(700000) } },
+].map((l) => JSON.stringify(l)).join('\n') + '\n');
+assert.deepEqual(promptState(tpath), { prefix: 702010, model: 'claude-opus-5-5', calls: 2 });
+{
+  const r = hook('read-guard.mjs', { session_id: 'S3', cwd: proj, tool_name: 'Read', tool_input: { file_path: file }, transcript_path: tpath });
+  assert.equal(r.stdout, '', 'outline would cost more than it saves here, so the read passes through');
+}
 
 // skeletonView with no task: signatures only
 const v = skeletonView('x.js', big, '');

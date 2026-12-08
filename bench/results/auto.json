@@ -1,0 +1,127 @@
+{
+ "queries": 900,
+ "cap": 1500,
+ "target": 0.5,
+ "ungated": {
+  "rate": 1,
+  "precision": 0.2958650180768516,
+  "tokens": 1172.7133333333334,
+  "er": 0.3625727535318116,
+  "anyGold": 0.5666666666666667,
+  "n": 900
+ },
+ "curve": {
+  "1": {
+   "rate": 1,
+   "precision": 0.296,
+   "tokens": 1172.713,
+   "er": 0.363,
+   "anyGold": 0.567,
+   "n": 900
+  },
+  "2": {
+   "rate": 0.107,
+   "precision": 0.402,
+   "tokens": 861.719,
+   "er": 0.408,
+   "anyGold": 0.542,
+   "n": 96
+  },
+  "3": {
+   "rate": 0.01,
+   "precision": 0.329,
+   "tokens": 518.222,
+   "er": 0.222,
+   "anyGold": 0.333,
+   "n": 9
+  },
+  "1.05": {
+   "rate": 0.9,
+   "precision": 0.296,
+   "tokens": 1153.525,
+   "er": 0.358,
+   "anyGold": 0.557,
+   "n": 810
+  },
+  "1.1": {
+   "rate": 0.791,
+   "precision": 0.305,
+   "tokens": 1133.323,
+   "er": 0.358,
+   "anyGold": 0.558,
+   "n": 712
+  },
+  "1.15": {
+   "rate": 0.7,
+   "precision": 0.312,
+   "tokens": 1121.83,
+   "er": 0.366,
+   "anyGold": 0.559,
+   "n": 630
+  },
+  "1.2": {
+   "rate": 0.614,
+   "precision": 0.317,
+   "tokens": 1102.289,
+   "er": 0.365,
+   "anyGold": 0.553,
+   "n": 553
+  },
+  "1.3": {
+   "rate": 0.484,
+   "precision": 0.331,
+   "tokens": 1071.915,
+   "er": 0.358,
+   "anyGold": 0.541,
+   "n": 436
+  },
+  "1.4": {
+   "rate": 0.386,
+   "precision": 0.348,
+   "tokens": 1029.813,
+   "er": 0.378,
+   "anyGold": 0.553,
+   "n": 347
+  },
+  "1.5": {
+   "rate": 0.298,
+   "precision": 0.358,
+   "tokens": 980.201,
+   "er": 0.395,
+   "anyGold": 0.556,
+   "n": 268
+  },
+  "1.75": {
+   "rate": 0.169,
+   "precision": 0.405,
+   "tokens": 898.289,
+   "er": 0.409,
+   "anyGold": 0.553,
+   "n": 152
+  },
+  "2.5": {
+   "rate": 0.032,
+   "precision": 0.406,
+   "tokens": 763.586,
+   "er": 0.355,
+   "anyGold": 0.483,
+   "n": 29
+  }
+ },
+ "loroThreshold": {
+  "express": 3,
+  "flask": 3,
+  "cobra": 2,
+  "hono": 3,
+  "requests": 3,
+  "gin": 3
+ },
+ "heldOut": {
+  "injectRate": 0.026,
+  "precision": 0.129,
+  "tokens": 277,
+  "evidenceRecall": 0.087,
+  "anyGold": 0.13,
+  "skippedPrecision": 0.3
+ }
+}

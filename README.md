@@ -73,7 +73,7 @@ node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token
 
 **4. It follows you across repos.** `context_for` also searches the other repos this session works in: any repo Claude reads, edits, searches or `cd`s into, and folders added with `--add-dir`, `/add-dir` or `permissions.additionalDirectories`. It learns them from Claude Code's own transcripts, so nothing extra runs on each tool call. Another repo only joins a search when its best matches beat this repo's, so unrelated repos don't eat your budget. With one other repo in play, tasks in this repo lost 1.3 points of Recall@5, and tasks in the other repo went from not found to 74%. See which repos are searched with `ctx-holder repos`.
 
-Everything Claude is shown is verbatim source, so edits anchored on it still apply. Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0` or `CTX_HOLDER_SKELETON_TOKENS=0`.
+Everything Claude is shown is verbatim source, so edits anchored on it still apply. An outline can cost an extra read later, and late in a long session on an expensive model that extra turn can cost more than the outline saved. So before outlining, the guard checks the conversation's current size and model in Claude Code's transcript and sends the full file when the outline wouldn't pay (the cost model is in the paper, section 6). Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0`, `CTX_HOLDER_SKELETON_TOKENS=0` or `CTX_HOLDER_GUARD_COST_AWARE=0`.
 
 ## Make Opus runs cost less
 
@@ -171,7 +171,14 @@ Measured on 900 real commits from express, flask, cobra, hono, requests and gin.
 | Edited code in context at 8,000 tokens | 50.2% | **74.1%** |
 | Right file in the top 5 results | 75.5% | **85.2%** |
 
-Honest caveats: tokens are estimated at 4 characters per token. The task descriptions were commit messages, which often name the code involved, so real issues will likely score lower. The tests measure whether the right code reached the model, not whether the model then solved the task. Co-change mining was tested and added nothing, so it's switched off. All of this is in the [paper](docs/PAPER.md), section 6.
+Honest caveats:
+
+- **Tokens are estimates** at 4 characters per token. Billed Claude Code runs show newer models use roughly 2 characters per real token in tool output, so real token counts are 1.3–2× these. The comparisons hold, since both sides are counted the same way. `ctx-holder cost` measures the ratio from your own sessions.
+- **The tasks were commit messages,** which often name the code involved. With every code name removed from them, the right file was in the top 5 for 70% of tasks instead of 85%, and 39% of the edited code reached the model at 4,000 tokens instead of 60%. Real bug reports should land somewhere in between.
+- **The tests measure whether the right code reached the model,** not whether the model then solved the task.
+- Co-change mining, function-level ranking and query expansion were tested and didn't help, so they're off.
+
+All of this is in the [paper](docs/PAPER.md), sections 5.10–5.13 and 6.
 
 ![Tokens until every changed file is in context](docs/figures/tokens-to-full-recall.png)
 
@@ -216,6 +223,9 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_READ_GUARD` | on | `0` leaves the Read tool alone |
 | `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
 | `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
+| `CTX_HOLDER_GUARD_COST_AWARE` | on | `0` outlines big files however long the conversation already is |
+| `CTX_HOLDER_AUTO_CONTEXT` | off | `1` adds packed code to a new task's first prompt without waiting for `context_for` (off because on the benchmark only ~30% of it was code the change needed) |
+| `CTX_HOLDER_AUTO_TOKENS` | 1500 | Most tokens added that way |
 | `CTX_HOLDER_SAVINGS` | on | `0` hides the savings lines in the chat |
 | `CTX_HOLDER_USD_PER_MTOK` | unset | Your input price per million tokens, to show dollars |
 | `CTX_HOLDER_PREWARM` | on | `0` skips building the index when a session starts |
@@ -252,7 +262,8 @@ node src/cli.mjs doctor                             # checks Node, git and Claud
 Everything above counts tokens offline. Whether ctx-holder makes a real Claude Code session cheaper, without solving fewer tasks, needs paid runs, and it hasn't been measured yet. `bench/agent/ab.mjs` does it on your own API key:
 
 - **144 real bug fixes** (106 from click, 26 from jinja, 6 from requests, 3 each from flask and markupsafe; `--limit` mixes repos evenly). In each one, the commit's new tests fail on the code before the fix and pass after it (the SWE-bench recipe), checked again on your machine before anything is spent.
-- **Two arms, same prompt and model:** plain Claude Code, and Claude Code with ctx-holder. Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
+- **Arms, same prompt:** plain Claude Code; Claude Code with ctx-holder (`ctx`); the same with automatic first-prompt context (`auto`); and, for the model cascade, Opus told which test must pass (`opus-check`) against `ctx-holder run` trying Haiku, then Sonnet, then Opus (`cascade`). Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
+- **Realistic wording:** `--prompt issue` uses the GitHub issue the fix closed instead of the commit message, where one is linked.
 - **Scored by the hidden tests**, priced from the API's own usage numbers, compared task by task with confidence intervals.
 
 ```bash
@@ -260,6 +271,7 @@ pip install pytest flask requests            # test dependencies for all five re
 export ANTHROPIC_API_KEY=sk-ant-...          # billed at API prices
 node bench/agent/ab.mjs --limit 10 --repeats 1           # about 20 runs: see what one costs
 node bench/agent/ab.mjs --limit 30 --repeats 2 --max-usd 60   # the full comparison (resumes)
+node bench/agent/ab.mjs --arms opus-check,cascade --limit 20 --out runs-cascade   # cheap model first, vs Opus
 node bench/agent/ab.mjs --report
 ```
 
@@ -278,6 +290,11 @@ npm run bench:readguard   # the read guard table (needs bench:signals first)
 git clone --depth 1 https://github.com/PointFiveLabs/ai-efficiency-benchmark ../aeb
 AEB_DIR=../aeb npm run bench:billed   # model cascade on provider-billed runs
 npm run bench:crossrepo   # other repos as noise, and tasks in another repo (N_OTHER=1 for one other repo)
+npm run bench:adaptive    # stopping early vs fixed budgets
+npm run bench:wording     # the same commits with code names removed from the messages
+npm run bench:auto        # automatic first-prompt context: how much of it is needed code
+npm run bench:chunks      # function-level ranking
+AEB_DIR=../aeb npm run bench:calibrate   # real tokens per estimated token, from billed runs
 npm run bench:figures     # redraws docs/figures (needs Python + matplotlib)
 ```
 

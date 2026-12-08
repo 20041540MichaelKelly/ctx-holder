@@ -90,6 +90,16 @@ const r2 = fc.contextFor('session token refresh fails after expiry', { budget: 4
 assert.ok(r2.reused > 0 && r2.text.includes('unchanged'), 'second call references instead of resending');
 // no budget: the adaptive default answers without filling the 8,000-token cap on a tiny repo
 const ra = new FrugalContext(dir, { cacheDir }).contextFor('session token refresh fails after expiry');
+// opt-in automatic context in the prompt hook: added for a new task, not repeated for the same one, off by default
+{
+  const hookEnv = (extra) => ({ ...process.env, CTX_HOLDER_INDEX_DIR: cacheDir, CTX_HOLDER_DB: join(cacheDir, 'm.db'), CLAUDE_PROJECT_DIR: dir, ...extra });
+  const prompt = (p, extra) => execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
+    { input: JSON.stringify({ session_id: 'P1', cwd: dir, prompt: p }), env: hookEnv(extra) }).toString();
+  assert.doesNotMatch(prompt('session token refresh fails after expiry', {}), /code-context/, 'off by default');
+  const first = prompt('session token refresh fails after expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' });
+  assert.match(first, /<code-context[\s\S]*refreshSession/);
+  assert.doesNotMatch(prompt('refreshSession still fails after token expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' }), /code-context/, 'same task: not repeated');
+}
 assert.ok(ra.tokens < 8000 && ra.text.includes('refreshSession') && !/budget \d/.test(ra.text.split('\n')[0]), ra.text.split('\n')[0]);
 
 console.log('frugal tests passed');

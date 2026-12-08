@@ -40,7 +40,15 @@ lines.push({ type: 'cost-state', totalCostUSD: 999 }); // replaced below once th
 writeFileSync(join(pdir, 'sess1.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
 mkdirSync(join(pdir, 'sess1', 'subagents'), { recursive: true });
 writeFileSync(join(pdir, 'sess1', 'subagents', 'agent-a.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 's1', model: 'claude-haiku-5-5', content: [], usage: u(5000, 1000, 200) } }) + '\n');
-const { analyzeSession, combine, formatReport } = await import('../src/costs.mjs');
+const { analyzeSession, combine, formatReport, calibrate, calibrationLine } = await import('../src/costs.mjs');
+// calibration: 40,000 characters of tool output grew the prompt by 9,900 tokens (after the 100 output tokens)
+{
+  const cal = calibrate([join(pdir, 'sess1.jsonl')]);
+  assert.equal(cal.n, 1);
+  assert.equal(+cal.charsPerToken.toFixed(2), +(40000 / 9900).toFixed(2));
+  assert.equal(calibrationLine(cal), null, 'too few readings to report');
+  assert.match(calibrationLine({ ...cal, n: 12 }), /4\.0 characters .* real tokens are about 1\.0×/);
+}
 const rep = analyzeSession(join(pdir, 'sess1.jsonl'));
 assert.equal(rep.calls, 4, 'three main calls (deduplicated) + one subagent call');
 const expectOpus = [u(20000, 0, 100), u(10000, 20000, 300), u(100, 30000, 50)].reduce((s, x) => s + callCost('claude-opus-5-5', x).total, 0);

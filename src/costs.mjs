@@ -26,7 +26,7 @@ const chars = (c) => typeof c === 'string' ? c.length : Array.isArray(c) ? c.red
  * calls: [{id, model, usage, ts}]  tools: [{afterCall, tool, tokens}] (tokens ≈ chars / 4)
  */
 export function parseTranscript(file) {
-  const calls = [], tools = [], seen = new Set(), toolName = new Map();
+  const calls = [], tools = [], seen = new Set(), toolName = new Map(), typed = new Set();
   let ccCost = null, credential = null, provider = null;
   for (const rec of readJsonl(file)) {
     // Claude Code's own running total for the session, and how it was billed
@@ -42,11 +42,47 @@ export function parseTranscript(file) {
       calls.push({ id, model: m.model, usage: m.usage, ts: rec.timestamp });
     } else if (rec.type === 'user' && Array.isArray(m?.content)) {
       for (const b of m.content) if (b.type === 'tool_result') {
-        tools.push({ afterCall: calls.length - 1, tool: toolName.get(b.tool_use_id) || '?', tokens: Math.ceil(chars(b.content) / 4) });
-      }
+        const n = chars(b.content);
+        tools.push({ afterCall: calls.length - 1, tool: toolName.get(b.tool_use_id) || '?', tokens: Math.ceil(n / 4), chars: n });
+      } else if (b.type === 'text' || b.type === 'image') typed.add(calls.length - 1);
+    } else if (rec.type === 'user' && typeof m?.content === 'string') typed.add(calls.length - 1);
+    else if (rec.type === 'attachment' || rec.type === 'system') typed.add(calls.length - 1);
+  }
+  return { calls, tools, ccCost, credential, provider, typed };
+}
+
+/**
+ * How many characters of tool output make one real token, measured from the API's own usage in
+ * the given transcripts. Between two consecutive API calls the prompt grows by the first call's
+ * output plus the tool results sent back; where nothing else was added (no typed message, no
+ * attachment) and the results are large enough that fixed overhead is small, characters divided
+ * by that growth is a direct reading. Returns the median over such pairs, overall and by model.
+ */
+export function calibrate(files, { minChars = 2000 } = {}) {
+  const all = [], byModel = {};
+  for (const f of files) {
+    const { calls, tools, typed } = parseTranscript(f);
+    for (let k = 0; k + 1 < calls.length; k++) {
+      if (typed.has(k) || calls[k].model !== calls[k + 1].model) continue;
+      const res = tools.filter((t) => t.afterCall === k);
+      const x = res.reduce((s, t) => s + t.chars, 0);
+      if (!res.length || x < minChars) continue;
+      const ctx = (u) => (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+      const y = ctx(calls[k + 1].usage) - ctx(calls[k].usage) - (calls[k].usage.output_tokens || 0);
+      if (y <= 0 || x / y > 12 || x / y < 0.5) continue; // context was compacted or cleared in between
+      all.push(x / y);
+      (byModel[calls[k].model] ||= []).push(x / y);
     }
   }
-  return { calls, tools, ccCost, credential, provider };
+  const med = (a) => { const b = [...a].sort((p, q) => p - q); return b.length ? b[Math.floor(b.length / 2)] : null; };
+  return { charsPerToken: med(all), n: all.length, byModel: Object.fromEntries(Object.entries(byModel).map(([m, a]) => [m, { charsPerToken: med(a), n: a.length }])) };
+}
+
+/** One line for reports; null with too few readings. */
+export function calibrationLine(c, min = 10) {
+  if (!c || c.n < min) return null;
+  return `Measured from these sessions: ~${c.charsPerToken.toFixed(1)} characters of tool output per real token (${c.n} readings). ` +
+    `ctx-holder's token figures assume 4, so real tokens are about ${(4 / c.charsPerToken).toFixed(1)}× its estimates (savings too).`;
 }
 
 /** All transcripts of a session: the main file plus its subagents. */

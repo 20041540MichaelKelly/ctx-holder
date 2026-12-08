@@ -93,13 +93,18 @@ async function main() {
       row('last 7 days', s.savingsTotal({ since: Date.now() - 7 * 864e5 }));
       row('all time', s.savingsTotal());
       row('all repos', s.savingsTotal({ allProjects: true }));
+      try {
+        const { listSessions, calibrate, calibrationLine } = await import('./costs.mjs');
+        const cal = calibrationLine(calibrate(listSessions({ project: null, sinceMs: Date.now() - 14 * 864e5 }).slice(0, 200)));
+        if (cal) console.log('\n' + cal);
+      } catch { /* no transcripts */ }
       console.log('\nBaseline: the same files read whole. Tokens are estimated as characters / 4.' +
         (process.env.CTX_HOLDER_USD_PER_MTOK ? '' : '\nSet CTX_HOLDER_USD_PER_MTOK (your input price per million tokens) to see dollars.'));
       s.close();
       return;
     }
     case 'cost': {
-      const { listSessions, analyzeSession, combine, formatReport, projectsDir } = await import('./costs.mjs');
+      const { listSessions, analyzeSession, combine, formatReport, projectsDir, calibrate, calibrationLine } = await import('./costs.mjs');
       const { execFileSync } = await import('node:child_process');
       let project = null;
       if (!argv.includes('--all')) { try { project = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { project = process.cwd(); } }
@@ -111,6 +116,8 @@ async function main() {
       const t = combine(files.map((f) => analyzeSession(f)));
       if (argv.includes('--json')) { console.log(JSON.stringify(t, null, 2)); return; }
       console.log(formatReport(t, { title: sid ? `Session ${sid}` : project ? `Last ${days} days in ${project}` : `Last ${days} days, all projects` }));
+      const cal = calibrationLine(calibrate(files));
+      if (cal) console.log('\n' + cal);
       if (t.calls) console.log('\nList prices, checked 2026-12-05. Ways to cut it: ctx-holder profile advised | ctx-holder run --verify');
       return;
     }

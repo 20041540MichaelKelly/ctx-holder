@@ -66,6 +66,8 @@ export class FrugalContext {
     this.commits = [];
     this.ledger = new Ledger();
     this.cacheFile = cacheDir ? join(cacheDir, hash(repoDir) + '-' + hash(repoDir.split('').reverse().join('')) + '.v8') : null;
+    /** True once an index of this repo is on disk (hooks use it to avoid indexing on the spot). */
+    this.hasCache = () => !!this.cacheFile && existsSync(this.cacheFile);
     this.lastIndex = null; this.lastSig = null;
     this.dirty = false;
     this._load();
@@ -217,11 +219,11 @@ export class FrugalContext {
    *   with AUTO_CAP as the ceiling, so easy tasks get less and broad ones more (PAPER.md §3.11).
    * dedupe: replace skeletons/bodies already sent in this session with references.
    */
-  contextFor(query, { budget = null, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES }, repos = null } = {}) {
+  contextFor(query, { budget = null, dedupe = true, topK = 30, prune = { minGain: 5, keepRe: KEEP_LINES }, repos = null, maxTokens = AUTO_CAP } = {}) {
     const idx = this.index(repos);
     const ranking = idx.rank(query, TUNED_WEIGHTS);
     const fixed = Number(budget || process.env.CTX_HOLDER_BUDGET) || 0;
-    const cap = fixed || AUTO_CAP;
+    const cap = fixed || maxTokens;
     const res = idx.pack(query, ranking, cap, { topK, prune, minDensity: fixed ? 0 : STOP_DENSITY });
     const call = this.ledger.next();
     const parts = [];

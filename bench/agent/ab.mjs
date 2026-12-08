@@ -12,10 +12,13 @@
 //   --max-usd 30            stop starting runs once this much has been spent in total
 //   --max-usd-per-run 3     passed to claude --max-budget-usd
 //   --timeout-min 20        kill a run after this long (counted as a failure)
-//   --arms plain,ctx        arms to run
+//   --arms plain,ctx        arms to run: plain, ctx (the plugin as shipped), auto (plus
+//                           CTX_HOLDER_AUTO_CONTEXT=1), opus-check and cascade (see below)
 //   --bypass                --permission-mode bypassPermissions instead of the allowlist below
 //   --out bench/agent/runs  results directory (results.jsonl, preflight.json, report.md)
 //   --keep                  keep each run's working copy
+//   --prompt issue          prompt with the GitHub issue the commit fixes (reporter's words) instead of
+//                           the commit message; tasks without a linked issue are left out. Needs network.
 //   --mock                  use a local stand-in API that applies the known fix (plumbing test)
 //
 // Each run gets a fresh clone at the task's parent commit (history up to it, nothing after) and
@@ -49,8 +52,15 @@ const REPOS = process.env.AB_REPOS_DIR || join(homedir(), '.cache', 'ctx-holder-
 const RESULTS = join(OUT, 'results.jsonl');
 let CLI_VERSION = null;
 
-const PROMPT = (t) => `${t.prompt}\n\nMake this change in the repository in the current directory. ` +
-  'Tests run with `python -m pytest` (the package source is already on PYTHONPATH). Do not commit.';
+const CHECK_ARMS = new Set(['opus-check', 'cascade']);
+const shq = (x) => `'${x.replace(/'/g, `'\\''`)}'`;
+const checkCmd = (t) => `python -m pytest -q -p no:cacheprovider ${t.f2p.map(shq).join(' ')}`;
+const PROMPT_KIND = flag('--prompt', 'commit');
+const PROMPT = (t) => `${PROMPT_KIND === 'issue' ? t.issueText : t.prompt}\n\nMake this change in the repository in the current directory. ` +
+  'Run tests from the repository root with `python -m pytest` (PYTHONPATH already points at the package source). Do not commit.';
+// Arms with a check see the task's tests and are told which command must pass (SWE-bench's
+// "oracle tests" setting): the cascade needs a check, so its baseline gets the same one.
+const CHECK_PROMPT = (t) => `${PROMPT(t)}\n\nThe check \`${checkCmd(t)}\` fails now and must pass when you are done. Do not change existing tests.`;
 // Without --bypass: edits are accepted, and Bash is limited to reading, searching, git
 // inspection and running Python (which can still do anything: run this in a VM or container
 // if that matters to you).
@@ -103,14 +113,16 @@ function preflight(tasks) {
 }
 
 /** Script for the stand-in API: read each changed file, then write the known fix. */
+const cwdOf = (body) => (JSON.stringify([body.system, body.messages]).match(/Primary working directory: ([^\\\s]+)/) || [])[1];
 function mockScript(t, ws) {
   if (process.env.AB_MOCK_NOOP) return [{ text: 'Nothing changed.' }]; // negative control
   const r = repoDir(t), steps = [];
   for (const f of t.srcFiles) {
     let content = null;
     try { content = git(r, 'show', `${t.fix}:${f}`); } catch { continue; }
-    if (existsSync(join(ws, f))) steps.push({ tool: 'Read', input: { file_path: join(ws, f) } });
-    steps.push({ tool: 'Write', input: { file_path: join(ws, f), content } });
+    const at = (body) => join(cwdOf(body) || ws, f);
+    if (existsSync(join(ws, f))) steps.push({ tool: 'Read', input: (body) => ({ file_path: at(body) }) });
+    steps.push({ tool: 'Write', input: (body) => ({ file_path: at(body), content }) });
   }
   return [...steps, { text: 'Fixed.' }];
 }
@@ -123,33 +135,55 @@ async function runOne(t, arm, rep) {
   const ws = mkdtempSync(join(tmpdir(), `ab-${t.id}-${arm}-`));
   const repo = join(ws, 'repo'), cfg = join(ws, 'claude');
   cloneAt(repoDir(t), t.base, repo);
+  if (CHECK_ARMS.has(arm)) { // the task's tests, committed, so they count as existing tests
+    overlay(repoDir(t), t.fix, t.testFiles, repo);
+    git(repo, 'add', '-A'); git(repo, '-c', 'user.name=ab', '-c', 'user.email=ab@localhost', 'commit', '-q', '-m', 'tests for the task');
+  }
   mkdirSync(cfg, { recursive: true });
   let mock = null;
   const env = {
     ...cleanEnv(), CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
-    PYTHONPATH: existsSync(join(repo, 'src')) ? join(repo, 'src') : repo, PYTHONDONTWRITEBYTECODE: '1',
+    // relative, so it also points at the right copy inside the cascade's scratch worktrees
+    PYTHONPATH: existsSync(join(repo, 'src')) ? 'src' : '.', PYTHONDONTWRITEBYTECODE: '1',
     DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_ERROR_REPORTING: '1',
   };
   if (process.env.ANTHROPIC_BASE_URL && !MOCK) env.ANTHROPIC_BASE_URL = process.env.ANTHROPIC_BASE_URL;
-  if (arm === 'ctx') Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
+  if (arm === 'ctx' || arm === 'auto') Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
+  if (arm === 'auto') env.CTX_HOLDER_AUTO_CONTEXT = '1';
   if (MOCK) {
     const { startMock } = await import('../../test/e2e/mock-anthropic.mjs');
     mock = await startMock(mockScript(t, repo));
     Object.assign(env, { ANTHROPIC_BASE_URL: mock.url, ANTHROPIC_API_KEY: 'sk-ant-mock' });
   }
-  const args = ['-p', PROMPT(t), '--model', MODEL, '--output-format', 'json', '--max-budget-usd', String(RUN_USD),
-    ...(has('--bypass') ? ['--permission-mode', 'bypassPermissions'] : ['--permission-mode', 'acceptEdits', '--allowedTools', ALLOWED.join(',')]),
-    ...(arm === 'ctx' ? ['--plugin-dir', ROOT] : [])];
+  const perms = has('--bypass') ? ['--permission-mode', 'bypassPermissions'] : ['--allowedTools', ALLOWED.join(',')];
+  const model = arm === 'opus-check' ? 'opus' : arm === 'cascade' ? 'haiku,sonnet,opus' : MODEL;
+  let cmd, args;
+  if (arm === 'cascade') {
+    // ctx-holder run: each tier in a throwaway worktree, judged by the check, then applied here
+    Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_CLAUDE_BIN: CLAUDE });
+    cmd = process.execPath;
+    args = [join(ROOT, 'src', 'cli.mjs'), 'run', CHECK_PROMPT(t), '--verify', checkCmd(t), '--tiers', model, '--no-adaptive',
+      '--budget-per-tier', String(RUN_USD), '--', ...perms];
+  } else {
+    cmd = CLAUDE;
+    args = ['-p', CHECK_ARMS.has(arm) ? CHECK_PROMPT(t) : PROMPT(t), '--model', model, '--output-format', 'json', '--max-budget-usd', String(RUN_USD),
+      ...(has('--bypass') ? [] : ['--permission-mode', 'acceptEdits']), ...perms,
+      ...(arm === 'ctx' || arm === 'auto' ? ['--plugin-dir', ROOT] : [])];
+  }
   const t0 = Date.now();
   const out = await new Promise((res) => {
-    const p = spawn(CLAUDE, args, { cwd: repo, env });
+    const p = spawn(cmd, args, { cwd: repo, env });
     let so = '', se = '', killed = false;
     p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', (c) => (se += c));
     const timer = setTimeout(() => { killed = true; p.kill('SIGKILL'); }, TIMEOUT);
     p.on('close', (code) => { clearTimeout(timer); res({ code, so, se, killed }); });
   });
   const wall = Date.now() - t0;
-  let cc = {}; try { cc = JSON.parse(out.so.trim().split('\n').pop()); } catch { /* killed or crashed */ }
+  let cc = {};
+  if (arm === 'cascade') { // "Done on sonnet for $0.123 over 2 attempt(s)." or "No tier passed. Spent $0.456 ..."
+    const m = out.so.match(/(?:for|Spent) \$([\d.]+) over (\d+) attempt/);
+    cc = { total_cost_usd: m ? Number(m[1]) : null, num_turns: null, attempts: m ? Number(m[2]) : null, winner: (out.so.match(/Done on (\S+)/) || [])[1] || null, is_error: !m };
+  } else { try { cc = JSON.parse(out.so.trim().split('\n').pop()); } catch { /* killed or crashed */ } }
   // The same session priced from its transcript, per call, as a cross-check of Claude Code's total
   let tr = null;
   try {
@@ -170,7 +204,7 @@ async function runOne(t, arm, rep) {
   const f2pPass = t.f2p.filter((id) => ev.res.get(id) === 'pass').length;
   const p2pPass = t.p2p.filter((id) => ev.res.get(id) === 'pass').length;
   const row = {
-    task: t.id, arm, rep, model: MODEL, mock: MOCK, at: new Date().toISOString(), cli: CLI_VERSION,
+    task: t.id, arm, rep, model: MODEL, armModel: model, prompt: PROMPT_KIND, mock: MOCK, cascade: arm === 'cascade' ? { winner: cc.winner, attempts: cc.attempts } : undefined, at: new Date().toISOString(), cli: CLI_VERSION,
     ctxHolder: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version,
     solved: f2pPass === t.f2p.length && p2pPass === t.p2p.length, f2pPass, f2pTotal: t.f2p.length, p2pPass, p2pTotal: t.p2p.length,
     usd: cc.total_cost_usd ?? tr?.usd ?? null, transcriptUsd: tr?.usd ?? null, usage: cc.usage || null, modelUsage: cc.modelUsage || null,
@@ -180,6 +214,7 @@ async function runOne(t, arm, rep) {
     // plumbing checks (stand-in API only): did the model get offered the plugin's tool
     // (listed directly or as a deferred tool) and the session-start sentence?
     mockOfferedContextFor: mock ? /ctx-holder_ctx-holder__context_for/.test(JSON.stringify(mock.mainRequests().map((r) => r.body))) : undefined,
+    mockSawAutoContext: mock ? /code-context source/.test(JSON.stringify(mock.mainRequests().map((r) => r.body.messages))) : undefined,
     mockSawSessionLine: mock ? /call the `context_for` tool/.test(JSON.stringify(mock.mainRequests().map((r) => [r.body.system, r.body.messages]))) : undefined,
   };
   if (mock) await mock.close();
@@ -204,7 +239,22 @@ async function run() {
   if (flag('--tasks')) { const want = new Set(flag('--tasks').split(',')); tasks = tasks.filter((t) => want.has(t.id)); }
   if (flag('--limit')) tasks = tasks.slice(0, Number(flag('--limit')));
   tasks = preflight(tasks);
-  const done = readResults().filter((r) => r.mock === MOCK && r.model === MODEL);
+  if (PROMPT_KIND === 'issue') {
+    const { issueFor, issuePrompt } = await import('./issues.mjs');
+    const file = join(OUT, 'issues.json');
+    const cache = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+    for (const t of tasks) {
+      if (!(t.id in cache)) {
+        try { cache[t.id] = MOCK ? null : await issueFor(t.url.replace(/^https:\/\/github.com\/|\.git$/g, ''), t.prompt); } catch (e) { console.error(`${t.id}: ${e.message}`); continue; }
+        writeFileSync(file, JSON.stringify(cache, null, 1));
+      }
+      if (cache[t.id]) t.issueText = issuePrompt(cache[t.id]);
+    }
+    const before = tasks.length;
+    tasks = tasks.filter((t) => t.issueText);
+    console.log(`${tasks.length} of ${before} tasks have a linked issue to prompt with`);
+  }
+  const done = readResults().filter((r) => r.mock === MOCK && r.model === MODEL && (r.prompt || 'commit') === PROMPT_KIND);
   const key = (id, arm, rep) => `${id}|${arm}|${rep}`;
   const have = new Set(done.map((r) => key(r.task, r.arm, r.rep)));
   let spent = done.reduce((s, r) => s + (r.usd || 0), 0);
@@ -244,18 +294,17 @@ function report() {
     transcriptCheck: mean(rs.filter((r) => r.usd && r.transcriptUsd).map((r) => r.transcriptUsd / r.usd)),
   }]; }));
   // Paired by task: average each task's runs per arm, then compare arms over tasks
-  const paired = {};
-  if (arms.includes('plain') && arms.includes('ctx')) {
-    const tasks = [...new Set(rows.map((r) => r.task))].filter((id) => ['plain', 'ctx'].every((a) => rows.some((r) => r.task === id && r.arm === a)));
+  // Paired by task: average each task's runs per arm, then compare the two arms over tasks
+  const pair = (A, B) => {
+    const tasks = [...new Set(rows.map((r) => r.task))].filter((id) => [A, B].every((a) => rows.some((r) => r.task === id && r.arm === a)));
+    if (!tasks.length) return null;
     const per = tasks.map((id) => { const g = (a, f) => mean(rows.filter((r) => r.task === id && r.arm === a).map(f)); return {
-      task: id, plainUsd: g('plain', (r) => r.usd || 0), ctxUsd: g('ctx', (r) => r.usd || 0), plainSolved: g('plain', (r) => +r.solved), ctxSolved: g('ctx', (r) => +r.solved) }; });
-    const dUsd = per.map((p) => p.ctxUsd - p.plainUsd), dSol = per.map((p) => p.ctxSolved - p.plainSolved);
-    const base = mean(per.map((p) => p.plainUsd));
-    paired.tasks = per.length;
-    paired.costDiffUsd = { mean: mean(dUsd), ci95: ci(dUsd), pctOfPlain: base ? (100 * mean(dUsd)) / base : null };
-    paired.successDiff = { mean: mean(dSol), ci95: ci(dSol) };
-    paired.perTask = per;
-  }
+      task: id, baseUsd: g(B, (r) => r.usd || 0), armUsd: g(A, (r) => r.usd || 0), baseSolved: g(B, (r) => +r.solved), armSolved: g(A, (r) => +r.solved) }; });
+    const dUsd = per.map((p) => p.armUsd - p.baseUsd), dSol = per.map((p) => p.armSolved - p.baseSolved);
+    const base = mean(per.map((p) => p.baseUsd));
+    return { arm: A, baseline: B, tasks: per.length, costDiffUsd: { mean: mean(dUsd), ci95: ci(dUsd), pctOfBaseline: base ? (100 * mean(dUsd)) / base : null }, successDiff: { mean: mean(dSol), ci95: ci(dSol) }, perTask: per };
+  };
+  const paired = [['ctx', 'plain'], ['auto', 'plain'], ['auto', 'ctx'], ['cascade', 'opus-check']].map(([a, b]) => pair(a, b)).filter(Boolean);
   const res = { model: rows[0].model, generated: new Date().toISOString(), arms: summary, paired };
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, MOCK ? 'report-mock.json' : 'report.json'), JSON.stringify(res, null, 1) + '\n');
@@ -263,7 +312,7 @@ function report() {
   const lines = [`# Agent A/B: ${res.model}${MOCK ? ' (stand-in API, plumbing test only)' : ''}`, '',
     '| Arm | Runs | Solved | Mean $ | Median $ | $ per solved | Turns | Cache read | Cache write | Output |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...arms.map((a) => { const s = summary[a]; return `| ${a} | ${s.runs} | ${s.solved} (${f(100 * s.successRate, 0)}%) | ${f(s.meanUsd)} | ${f(s.medianUsd)} | ${f(s.usdPerSolved)} | ${f(s.meanTurns, 1)} | ${Math.round(s.meanTokens.cacheRead)} | ${Math.round(s.meanTokens.cacheWrite)} | ${Math.round(s.meanTokens.output)} |`; })];
-  if (paired.tasks) lines.push('', `Paired over ${paired.tasks} tasks (ctx − plain): cost ${f(paired.costDiffUsd.mean)} USD per task (95% CI ${f(paired.costDiffUsd.ci95[0])} to ${f(paired.costDiffUsd.ci95[1])}; ${f(paired.costDiffUsd.pctOfPlain, 1)}% of plain), success ${f(100 * paired.successDiff.mean, 1)} points (${f(100 * paired.successDiff.ci95[0], 1)} to ${f(100 * paired.successDiff.ci95[1], 1)}).`);
+  for (const p of paired) lines.push('', `${p.arm} − ${p.baseline}, paired over ${p.tasks} tasks: cost ${f(p.costDiffUsd.mean)} USD per task (95% CI ${f(p.costDiffUsd.ci95[0])} to ${f(p.costDiffUsd.ci95[1])}; ${f(p.costDiffUsd.pctOfBaseline, 1)}% of ${p.baseline}), success ${f(100 * p.successDiff.mean, 1)} points (${f(100 * p.successDiff.ci95[0], 1)} to ${f(100 * p.successDiff.ci95[1], 1)}).`);
   lines.push('', 'Costs are Claude Code\'s own totals, computed from the API\'s usage numbers at list prices; your invoice for the key is the final word.');
   writeFileSync(join(OUT, MOCK ? 'report-mock.md' : 'report.md'), lines.join('\n') + '\n');
   console.log(lines.join('\n'));
