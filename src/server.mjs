@@ -1,6 +1,7 @@
 #!/usr/bin/env -S node --no-warnings
 // ctx-holder MCP server (stdio, newline-delimited JSON-RPC 2.0). Zero dependencies.
 // stdout is reserved for protocol messages; all logging goes to stderr.
+import './sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 
 import { createInterface } from 'node:readline';
 import { Store, KINDS, formatMemory } from './store.mjs';
@@ -121,7 +122,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.11.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.11.1' },
         instructions:
           'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
           'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',

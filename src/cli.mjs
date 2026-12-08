@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // ctx-holder command line. Run inside any git repo:
 //   node /path/to/ctx-holder/src/cli.mjs context "login fails when the session expires"
+import './sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 process.removeAllListeners('warning'); // hide node:sqlite's ExperimentalWarning
 
 const REPO = 'https://github.com/20041540MichaelKelly/ctx-holder';
@@ -164,15 +165,90 @@ async function main() {
     case 'install': await import('../scripts/install.mjs'); return;
     case 'uninstall': await import('../scripts/uninstall.mjs'); return;
     case 'doctor': {
-      const { execFileSync } = await import('node:child_process');
-      const ok = (m) => console.log(`  ok   ${m}`), bad = (m) => console.log(`  FAIL ${m}`);
-      ok(`Node ${process.versions.node}`);
-      try { await import('node:sqlite'); ok('built-in SQLite (node:sqlite) available'); } catch { bad('node:sqlite missing: upgrade Node to 22.5+'); }
-      try { execFileSync('git', ['--version'], { stdio: 'ignore' }); ok('git on PATH'); } catch { bad('git not found on PATH'); }
-      try { const v = execFileSync('claude', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); ok(`Claude Code ${v}`); }
-      catch { bad('claude not found on PATH (needed to use ctx-holder inside Claude Code)'); }
-      try { execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: 'ignore' }); ok('current folder is a git repo'); }
-      catch { console.log('  note current folder is not a git repo (context_for works inside one)'); }
+      // Is ctx-holder installed, running and doing anything? Each check prints ok / FAIL (with the fix) / note.
+      const { execFileSync, spawn } = await import('node:child_process');
+      const { readFileSync: rf, existsSync: ex } = await import('node:fs');
+      const { homedir } = await import('node:os');
+      const { join: pj } = await import('node:path');
+      const { nodeTooOld, sqliteFlagNeeded } = await import('./sqlite.mjs');
+      const { fmtTok } = await import('./savings.mjs');
+      const version = JSON.parse(rf(new URL('../package.json', import.meta.url), 'utf8')).version;
+      let fails = 0;
+      const ok = (m) => console.log(`  ok   ${m}`), note = (m) => console.log(`  note ${m}`);
+      const bad = (m, fix) => { fails++; console.log(`  FAIL ${m}` + (fix ? `\n       fix: ${fix}` : '')); };
+      console.log(`ctx-holder ${version} health check`);
+      const nv = process.versions.node;
+      if (nodeTooOld()) bad(`Node ${nv} is too old (needs 22.5+)`, 'install Node 22.13 or newer, then restart Claude Code');
+      else {
+        try {
+          const { DatabaseSync } = await import('node:sqlite');
+          const d = new DatabaseSync(':memory:'); d.exec('CREATE VIRTUAL TABLE t USING fts5(x)'); d.close();
+          ok(`Node ${nv}, built-in SQLite with full-text search` + (sqliteFlagNeeded() ? ' (its flag is turned on automatically on this Node)' : ''));
+        } catch (e) { bad(`Node ${nv}: SQLite not usable (${e.message})`, 'install Node 22.13 or newer'); }
+      }
+      try { execFileSync('git', ['--version'], { stdio: 'ignore' }); ok('git on PATH'); } catch { bad('git not found on PATH', 'install git'); }
+      let plugin = null, cc = null;
+      try { cc = execFileSync('claude', ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); ok(`Claude Code ${cc}`); }
+      catch { bad('claude not found on PATH', 'install Claude Code: https://code.claude.com'); }
+      if (cc) {
+        try { plugin = JSON.parse(execFileSync('claude', ['plugin', 'list', '--json'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 }).toString()).find((p) => /^ctx-holder@/.test(p.id)) || null; } catch { /* older Claude Code */ }
+      }
+      const settingsFile = pj(process.env.CLAUDE_CONFIG_DIR || pj(homedir(), '.claude'), 'settings.json');
+      const manual = ex(settingsFile) && /ctx-holder[^"]*hooks[\\/](read-guard|session-start)\.mjs/.test(rf(settingsFile, 'utf8'));
+      if (plugin) {
+        if (plugin.enabled) ok(`plugin ${plugin.id} ${plugin.version} is enabled` + (plugin.version !== version ? ` (this copy is ${version})` : ''));
+        else bad(`plugin ${plugin.id} is installed but disabled`, `in Claude Code run: /plugin enable ${plugin.id}, then restart it`);
+      }
+      if (manual) ok(`manual install found in ${settingsFile}`);
+      if (!plugin && !manual) bad('not installed in Claude Code', 'in Claude Code run: /plugin install ctx-holder --marketplace 20041540MichaelKelly/ctx-holder, then restart it');
+      if (plugin && manual) bad('installed twice (plugin and manual), so every hook runs twice', 'remove the manual one: node scripts/uninstall.mjs in your ctx-holder clone');
+      // The MCP server answers the handshake and lists its tools
+      const tools = await new Promise((res) => {
+        const p = spawn(process.execPath, ['--no-warnings', new URL('./server.mjs', import.meta.url).pathname], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let buf = '', err = '';
+        const done = (v) => { clearTimeout(t); try { p.kill(); } catch {} res(v); };
+        const t = setTimeout(() => done({ error: 'no answer within 20s' }), 20000);
+        p.stderr.on('data', (c) => (err += c));
+        p.on('exit', () => done({ error: err.trim().split('\n').pop() || 'exited' }));
+        p.stdout.on('data', (c) => {
+          buf += c;
+          for (const line of buf.split('\n')) { try { const m = JSON.parse(line); if (m.id === 2) done({ tools: m.result?.tools?.length || 0 }); } catch { /* partial */ } }
+        });
+        const send = (m) => p.stdin.write(JSON.stringify(m) + '\n');
+        send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'doctor', version: '1' } } });
+        send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      });
+      if (tools.tools) ok(`MCP server starts and offers ${tools.tools} tools (context_for among them)`);
+      else bad(`MCP server failed: ${tools.error}`, 'run Claude Code with --debug and look for ctx-holder');
+      // This repo
+      let root = null;
+      try { root = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { note('this folder is not a git repo: context_for and the outlines work inside one'); }
+      if (root) {
+        try {
+          const { projectContext } = await import('./frugal/session.mjs');
+          const t0 = Date.now(); const idx = projectContext(root).index();
+          ok(`this repo indexes fine: ${idx.blobs.size} files (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+        } catch (e) { bad(`indexing this repo failed: ${e.message}`); }
+      }
+      // What it has done lately
+      try {
+        const { Store } = await import('./store.mjs');
+        const st = new Store();
+        const since = Date.now() - 7 * 864e5;
+        const kinds = st.db.prepare('SELECT kind, COUNT(*) AS n, COALESCE(SUM(baseline - used), 0) AS saved FROM savings WHERE ts >= ? GROUP BY kind').all(since);
+        const label = { context: ['context_for answer', 'context_for answers'], skeleton: ['big file outlined', 'big files outlined'], reread: ['unchanged re-read skipped', 'unchanged re-reads skipped'] };
+        if (kinds.length) {
+          const total = kinds.reduce((a, k) => a + Number(k.saved), 0);
+          ok(`last 7 days, all projects: ${kinds.map((k) => `${k.n} ${(label[k.kind] || [k.kind, k.kind])[k.n === 1 ? 0 : 1]}`).join(', ')}; ~${fmtTok(total)} tokens saved`);
+        } else {
+          note('nothing saved in the last 7 days. That can be normal: ctx-holder only acts on files over ~6,000 tokens, ' +
+            'unchanged re-reads, and when Claude calls context_for (try asking: "use context_for to find the code for <your task>")');
+        }
+        st.close();
+      } catch (e) { bad(`memory database: ${e.message}`); }
+      console.log(fails ? `\n${fails} problem${fails > 1 ? 's' : ''} found.` : '\nctx-holder is installed and working.');
+      if (fails && !argv.includes('--exit-zero')) process.exitCode = 1; // the slash command needs 0, or Claude Code drops the output
       return;
     }
     case 'stats': case 'recent': case 'recall': case 'brief': case 'add': case 'forget': {

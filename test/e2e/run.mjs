@@ -113,4 +113,20 @@ assert.match(results[5], /stopped where more code would add little/, 'with no bu
 assert.ok(!report.systemMessages.some((m) => /locked|error/i.test(m)), 'no hook errors');
 assert.match(results[7], /### \.\.\/api\/src\/invoice\.js/, 'context_for searched the other repo the session used: ' + results[7]?.slice(0, 300));
 assert.match(results[7], /searched 2 repos/);
+assert.ok(report.systemMessages.some((m) => /ctx-holder \d+\.\d+\.\d+ is on/.test(m)), 'the user sees that ctx-holder is on: ' + JSON.stringify(report.systemMessages));
+
+// The plugin's /ctx-holder:status command runs the health check and hands its output to the model
+{
+  const m2 = await startMock([{ text: 'ok' }]);
+  const r = await new Promise((resolve) => {
+    const p = spawn(claude, ['-p', '/ctx-holder:status', '--plugin-dir', root, '--output-format', 'json'], { cwd: proj, env: { ...env, ANTHROPIC_BASE_URL: m2.url }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let so = ''; p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', () => {});
+    const timer = setTimeout(() => p.kill('SIGKILL'), 120_000);
+    p.on('close', (code) => { clearTimeout(timer); if (process.env.E2E_VERBOSE) console.error(so.slice(0, 2000)); resolve(code); });
+  });
+  const sent = JSON.stringify(m2.mainRequests().map((q) => q.body.messages));
+  await m2.close();
+  assert.equal(r, 0);
+  assert.match(sent, /ctx-holder \d+\.\d+\.\d+ health check[\s\S]*MCP server starts and offers \d+ tools/, '/ctx-holder:status output reaches the model');
+}
 console.log('e2e passed: real Claude Code CLI + ctx-holder plugin');

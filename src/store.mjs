@@ -3,7 +3,9 @@
 //   score = w_rel * relevance + w_rec * recency + w_imp * importance
 // and results are packed into a token budget so every call stays small.
 
-import { DatabaseSync } from 'node:sqlite';
+import { TOO_OLD_MESSAGE } from './sqlite.mjs';
+let DatabaseSync = null;
+try { ({ DatabaseSync } = await import('node:sqlite')); } catch { /* reported when a Store is opened */ }
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -47,6 +49,7 @@ export class Store {
     // The MCP server and several hooks open this file at the same moment when a session
     // starts. Wait for locks (set first: switching to WAL itself needs a lock), and retry the
     // one-time schema set-up if another process holds it.
+    if (!DatabaseSync) throw new Error(TOO_OLD_MESSAGE);
     this.db = new DatabaseSync(dbPath, { timeout: 8000 });
     this.db.exec('PRAGMA busy_timeout = 8000;');
     this.project = project || resolveProject();

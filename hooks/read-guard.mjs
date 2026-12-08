@@ -2,6 +2,7 @@
 // PostToolUse hook for the built-in Read tool. See src/readguard.mjs for what it does.
 // Off switches: CTX_HOLDER_READ_GUARD=0 (all), CTX_HOLDER_DEDUPE_READS=0, CTX_HOLDER_SKELETON_TOKENS=0.
 // CTX_HOLDER_GUARD_COST_AWARE=0 outlines regardless of how big the conversation already is.
+import '../src/sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 import { readFileSync, statSync } from 'node:fs';
 import { relative, isAbsolute, resolve } from 'node:path';
 import { readHookInput, openStore, safeMain } from './_common.mjs';

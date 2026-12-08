@@ -22,7 +22,7 @@ The code your task needs, packed into a token budget with <i>no AI involved</i>,
 
 ## Install
 
-You need [Claude Code](https://code.claude.com) and **Node 22.5 or newer** (`node --version`).
+You need [Claude Code](https://code.claude.com) and **Node 22.5 or newer** (`node --version`; 22.13+ recommended).
 
 **As a Claude Code plugin (recommended).** Inside Claude Code, run:
 
@@ -38,6 +38,26 @@ On Claude Code older than 2.1.275, use two steps instead:
 ```
 
 Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings to change. The first session in a repo builds an index in the background (about a second for most repos, half a minute for one the size of VS Code) and keeps it on disk for next time.
+
+### Is it working?
+
+Each new session starts with a line like `ctx-holder 0.11.1 is on · saved ~12k tokens in this project over 7 days`. It is shown to you and costs no tokens. For a full check, type **`/ctx-holder:status`** in Claude Code. It tests Node, the plugin, the MCP server and the index, and lists what ctx-holder did in the last week.
+
+Most of the time ctx-holder is quiet, and that's normal. It only steps in:
+
+- when Claude opens a file of about 6,000 tokens or more for the first time (you'll see a "saved" line),
+- when Claude re-reads a file that hasn't changed,
+- when Claude calls `context_for`. Claude Code loads plugin tools on demand, so Claude may not use it unprompted. Asking "use context_for to find the code for …" makes it.
+
+If nothing appears at all:
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| No "is on" line when a session starts | Not installed, or Claude Code not restarted since. Run `/plugin`, check ctx-holder is enabled, restart. |
+| "ctx-holder is off: it needs Node 22.5 or newer" | Claude Code runs an older `node`. Install Node 22.13+ and make sure it's the one on your PATH. |
+| `/mcp` shows ctx-holder failed | Run `/ctx-holder:status`: it names the failing piece and the fix. |
+| Still on an older version | In a terminal run `claude plugin update ctx-holder@ctx-holder` (or update it from `/plugin`), then restart. |
+| `ctx-holder: command not found` in a terminal | The plugin doesn't add a terminal command. Use `/ctx-holder:status` and `/ctx-holder:statusline` inside Claude Code, or run `node <clone>/src/cli.mjs …` from a clone. |
 
 <details>
 <summary>Manual install from a clone (no plugin)</summary>
@@ -130,7 +150,7 @@ ctx-holder saved ~4.8k (63%) tokens vs reading those files whole · session ~8.7
 
 The read guard adds a similar line when it outlines or skips a file. These use the hook's `systemMessage` field, which Claude Code shows to you and does not add to Claude's context. Turn them off with `CTX_HOLDER_SAVINGS=0`.
 
-**In the status bar.** Claude Code's status line runs locally and uses no API tokens. Plugins can't turn it on themselves, so the first session prints the one command to run. It is:
+**In the status bar.** Claude Code's status line runs locally and uses no API tokens. Plugins can't turn it on themselves, so type **`/ctx-holder:statusline`** once in Claude Code. From a clone, the same is:
 
 ```bash
 node /path/to/ctx-holder/src/cli.mjs statusline install

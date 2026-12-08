@@ -2,6 +2,7 @@
 // SessionStart hook: stdout is added to Claude's context at the start of a session
 // (and after /clear or compaction). Injects a small, budgeted project brief.
 // Check Node before loading anything that needs node:sqlite, and tell the user (not Claude) if it is too old.
+import '../src/sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 const [maj, min] = process.versions.node.split('.').map(Number);
 if (maj < 22 || (maj === 22 && min < 5)) {
   process.stdout.write(JSON.stringify({ systemMessage: `ctx-holder is off: it needs Node 22.5 or newer and found ${process.versions.node}. Update Node, then restart Claude Code.` }) + '\n');
@@ -10,7 +11,8 @@ if (maj < 22 || (maj === 22 && min < 5)) {
 const { readHookInput, openStore, envInt, safeMain } = await import('./_common.mjs');
 const { formatMemory } = await import('../src/store.mjs');
 const { copyStatusline } = await import('../scripts/statusline-setup.mjs');
-const { fileURLToPath } = await import('node:url');
+const { readFileSync } = await import('node:fs');
+const { fmtTok } = await import('../src/savings.mjs');
 
 safeMain(async () => {
   const input = await readHookInput();
@@ -33,13 +35,18 @@ safeMain(async () => {
       (memories ? ` ${memories} project memories are stored: use \`recall\` before asking about past work.` : ''),
   ];
   if (rows.length) lines.push('Most important memories:', ...rows.map((r) => '- ' + formatMemory(r)));
-  // One-time tip for the user (systemMessage is shown to the user, not sent to Claude).
+  // A line for the user (systemMessage is shown to the user and never sent to Claude), so it is
+  // plain that ctx-holder is running: most of what it does is otherwise invisible.
   let tip = null;
   const s2 = openStore(input);
-  if (!s2.getKV('tip:statusline')) {
-    s2.setKV('tip:statusline', '1');
-    const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-    tip = `ctx-holder is on. To see tokens saved in your status bar, run once in a terminal: node "${cli}" statusline install`;
+  if (process.env.CTX_HOLDER_SAVINGS !== '0' && (input.source || 'startup') === 'startup') {
+    const week = s2.savingsTotal({ since: Date.now() - 7 * 864e5 });
+    const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+    tip = `ctx-holder ${version} is on` + (week.saved > 0
+      ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days (${week.calls} outlines, skipped re-reads and context_for answers)`
+      : ' · nothing saved in this project yet: it outlines files over ~6,000 tokens, skips unchanged re-reads and answers context_for') +
+      ' · /ctx-holder:status checks it';
+    if (!s2.getKV('tip:statusline')) { s2.setKV('tip:statusline', '1'); tip += ' · /ctx-holder:statusline shows savings in your status bar'; }
   }
   s2.close();
   process.stdout.write(JSON.stringify({

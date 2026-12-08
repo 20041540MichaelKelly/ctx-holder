@@ -2,6 +2,7 @@
 // PostToolUse hook for context_for: shows the user what the call saved, as a `systemMessage`.
 // systemMessage is displayed to the user and is not added to Claude's context, so this costs no tokens.
 // Turn off with CTX_HOLDER_SAVINGS=0.
+import '../src/sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 import { readHookInput, openStore, safeMain } from './_common.mjs';
 import { savedPhrase, startOfToday } from '../src/savings.mjs';
 

@@ -2,6 +2,7 @@
 // UserPromptSubmit hook: stdout is added as context alongside the user's prompt.
 // Runs ranked recall on the prompt and injects only strong matches, within a small budget.
 // Prints nothing when nothing relevant is found, so it costs zero tokens in that case.
+import '../src/sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 import { readHookInput, openStore, envInt, safeMain } from './_common.mjs';
 import { Store, formatMemory } from '../src/store.mjs';
 import { projectContext } from '../src/frugal/session.mjs';

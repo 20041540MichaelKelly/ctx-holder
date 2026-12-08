@@ -70,6 +70,25 @@ const hook = (file, payload, extraEnv = {}) => spawnSync(process.execPath, ['--n
 const ss = hook('session-start.mjs', { cwd: proj, hook_event_name: 'SessionStart' });
 console.log('--- SessionStart output ---\n' + ss.stdout);
 assert.match(ss.stdout, /migrations/);
+// the user sees that it is on (systemMessage: shown to the user, never sent to Claude)
+assert.match(JSON.parse(ss.stdout).systemMessage, /^ctx-holder \d+\.\d+\.\d+ is on · .* \/ctx-holder:status/);
+assert.equal(JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' }).stdout).systemMessage, undefined, 'only on a fresh start');
+// Node 22.5-22.12 re-run themselves with --experimental-sqlite; the same path, forced here, must pass stdin/stdout through
+{
+  const { nodeTooOld, sqliteFlagNeeded } = await import('../src/sqlite.mjs');
+  assert.deepEqual(['20.11.0', '22.4.1', '22.5.0', '22.12.0', '22.13.0', '24.1.0'].map((v) => [nodeTooOld(v), sqliteFlagNeeded(v)]),
+    [[true, false], [true, false], [false, true], [false, true], [false, false], [false, false]]);
+  const re = hook('session-start.mjs', { cwd: proj, source: 'resume' }, { CTX_HOLDER_TEST_REEXEC: '1' });
+  assert.equal(JSON.parse(re.stdout).hookSpecificOutput.additionalContext, JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' }).stdout).hookSpecificOutput.additionalContext);
+  const srv2 = spawn(process.execPath, ['--no-warnings', join(root, 'src/server.mjs')], { cwd: proj, env: { ...env, CTX_HOLDER_TEST_REEXEC: '1' } });
+  const tools = await new Promise((res, rej) => {
+    let b = ''; const t = setTimeout(() => rej(new Error('server under re-exec did not answer')), 15000);
+    srv2.stdout.on('data', (d) => { b += d; for (const l of b.split('\n')) { try { const m = JSON.parse(l); if (m.id === 2) { clearTimeout(t); res(m.result.tools.length); } } catch { /* partial */ } } });
+    for (const m of [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]) srv2.stdin.write(JSON.stringify(m) + '\n');
+  });
+  srv2.kill();
+  assert.ok(tools >= 6, 'MCP server works through the re-exec');
+}
 
 const up = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'fix the refresh token bug in auth' });
 console.log('--- UserPromptSubmit output ---\n' + up.stdout);

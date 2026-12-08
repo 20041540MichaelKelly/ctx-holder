@@ -5,6 +5,7 @@
 // OPT-IN: does nothing unless CTX_HOLDER_HARVEST=1, because it makes one extra
 // `claude -p` call (default model: haiku) per harvest. The hook returns immediately;
 // the extraction runs in a detached background worker so it never blocks you.
+import '../src/sqlite.mjs'; // first: turns on Node's SQLite flag where needed
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

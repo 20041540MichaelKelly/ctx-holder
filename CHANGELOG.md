@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.1 (2026-12-08)
+
+Fixes for "it doesn't look like it's working":
+
+- **Node 22.5 to 22.12 now work.** Those versions only expose Node's built-in SQLite behind `--experimental-sqlite`, so on them every hook and the MCP server failed without telling you. ctx-holder now restarts itself with that flag on those versions. Older Node gets a clear message instead of a crash.
+- **You can see it's on.** Each new session shows one line (to you only, no tokens): the version, and what it saved in this project over the last 7 days.
+- **`/ctx-holder:status`**: a health check from inside Claude Code. It checks Node and SQLite, the plugin, the MCP server handshake and the index, flags a double install, and lists recent activity. Plugin installs have no terminal command, so the old `ctx-holder doctor` was out of reach for them.
+- **`/ctx-holder:statusline`** turns on the status-bar savings line without finding the plugin's folder.
+- README: an "Is it working?" section, since ctx-holder is quiet by design (it acts on big files, unchanged re-reads and `context_for` calls).
+- End-to-end test now checks the "is on" line and `/ctx-holder:status` through the real Claude Code CLI.
+
 ## 0.11.0 (2026-12-08)
 
 - **Cost-aware read guard.** Before outlining a big file, the guard reads the conversation's current size and model from the transcript and applies the paper's cost model: late in a long session on an expensive model, where a follow-up read would cost more than the outline saves, it sends the full file. `CTX_HOLDER_GUARD_COST_AWARE=0` turns the check off.
