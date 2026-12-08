@@ -43,7 +43,7 @@ safeMain(async () => {
     const week = s2.savingsTotal({ since: Date.now() - 7 * 864e5 });
     const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
     tip = `ctx-holder ${version} is on` + (week.saved > 0
-      ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days (${week.calls} outlines, skipped re-reads and context_for answers)`
+      ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days`
       : ' · nothing saved in this project yet: it outlines files over ~6,000 tokens, skips unchanged re-reads and answers context_for') +
       ' · /ctx-holder:status checks it';
     if (!s2.getKV('tip:statusline')) { s2.setKV('tip:statusline', '1'); tip += ' · /ctx-holder:statusline shows savings in your status bar'; }
