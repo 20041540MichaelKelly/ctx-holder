@@ -1,7 +1,7 @@
 {
   "name": "ctx-holder",
   "displayName": "ctx-holder",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Spend fewer tokens in Claude Code with no AI involved: large files read as outlines, unchanged re-reads skipped, context_for packs the relevant code into a budget, plus project memory.",
   "author": {
     "name": "Michael Kelly",

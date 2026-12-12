@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 (2026-12-12)
+
+- **Planning map on by default.** In plan mode, a new task's first prompt gets a signatures-only map of the likely files (about 1,200 tokens). Outside plan mode nothing changes. `CTX_HOLDER_AUTO_CONTEXT=0` turns it off; `1` also adds code packs to every new task, as before.
+- **`ctx-holder run` plans with Opus by default.** One read-only Opus plan, capped at $1 (or `--budget-per-tier`), then Haiku, Sonnet and Opus carry it out against your check. Skipped with `--no-plan`, or when the first tier is already Opus.
+- The A/B harness's `cascade` arm now passes `--no-plan`, so it still measures the cascade without a plan against `plan-cascade`.
+- The A/B harness indexes the repo before runs that have the plugin, as for a repo you've opened before. Headless runs send the first prompt before start-up indexing finishes, so the planning map never appeared.
+
 ## 0.12.0 (2026-12-12)
 
 For `opusplan` (Opus in plan mode, Sonnet once the plan is approved):

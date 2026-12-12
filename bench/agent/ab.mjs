@@ -30,7 +30,7 @@
 // servers play no part. Arm "ctx" adds this repository as a plugin (--plugin-dir) with an empty
 // index and memory. Both arms get the same prompt. The task's new tests are not in the clone;
 // they are added only to score the result, as in SWE-bench.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, mkdtempSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
@@ -157,7 +157,12 @@ async function runOne(t, arm, rep) {
     DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_ERROR_REPORTING: '1',
   };
   if (process.env.ANTHROPIC_BASE_URL && !MOCK) env.ANTHROPIC_BASE_URL = process.env.ANTHROPIC_BASE_URL;
-  if (PLUGIN_ARMS.has(arm)) Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
+  if (PLUGIN_ARMS.has(arm)) {
+    Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
+    // Index first, as for a repo you have opened before: headless runs send the first prompt before
+    // the MCP server's start-up indexing could finish, so the planning map would never appear.
+    spawnSync(process.execPath, ['--no-warnings', join(ROOT, 'src', 'cli.mjs'), 'context', 'index', '--this-repo'], { cwd: repo, env, stdio: 'ignore', timeout: 300_000 });
+  }
   if (arm === 'auto') env.CTX_HOLDER_AUTO_CONTEXT = '1';
   if (MOCK) {
     const { startMock } = await import('../../test/e2e/mock-anthropic.mjs');
@@ -191,7 +196,7 @@ async function runOne(t, arm, rep) {
     Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_CLAUDE_BIN: CLAUDE });
     cmd = process.execPath;
     args = [join(ROOT, 'src', 'cli.mjs'), 'run', CHECK_PROMPT(t), '--verify', checkCmd(t), '--tiers', model, '--no-adaptive',
-      '--budget-per-tier', String(RUN_USD), ...(arm === 'plan-cascade' ? ['--plan', 'opus'] : []), '--', ...perms];
+      '--budget-per-tier', String(RUN_USD), ...(arm === 'plan-cascade' ? ['--plan', 'opus'] : ['--no-plan']), '--', ...perms];
   } else {
     cmd = CLAUDE;
     args = ['-p', CHECK_ARMS.has(arm) ? CHECK_PROMPT(t) : PROMPT(t), '--model', model, '--output-format', 'json', '--max-budget-usd', String(RUN_USD),

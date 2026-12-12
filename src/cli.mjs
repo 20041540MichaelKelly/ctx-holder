@@ -25,7 +25,7 @@ Context (no AI involved):
 Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
                                      where your Claude Code money went, and the same tokens at Sonnet/Haiku prices
-  ctx-holder run "<task>" --verify "<check>" [--tiers haiku,sonnet,opus] [--budget-per-tier 2] [--plan opus]
+  ctx-holder run "<task>" --verify "<check>" [--tiers haiku,sonnet,opus] [--budget-per-tier 2] [--plan opus | --no-plan]
                                      try the cheapest model first in a scratch copy; escalate only if the check fails.
                                      The check must fail before the task; edits to existing tests count as a failure
                                      (--allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
@@ -135,7 +135,10 @@ async function main() {
       const history = own.includes('--no-adaptive') ? null : store.cascadeHistory();
       const r = runCascade({ task, verify: fl('--verify'), tiers: fl('--tiers', 'haiku,sonnet,opus'), budgetPerTier: fl('--budget-per-tier', null),
         extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), history,
-        allowPassingCheck: own.includes('--allow-passing-check'), allowTestEdits: own.includes('--allow-test-edits'), plan: fl('--plan', null),
+        allowPassingCheck: own.includes('--allow-passing-check'), allowTestEdits: own.includes('--allow-test-edits'),
+        // On by default: Opus plans once (read-only, capped), the tiers carry it out. Skipped when the
+        // first tier is already the planner, or with --no-plan.
+        plan: own.includes('--no-plan') ? null : ((p) => (/^opus/.test(fl('--tiers', 'haiku,sonnet,opus')) && p === 'opus' ? null : p))(fl('--plan', 'opus')),
         log: (m) => console.error(m) });
       if (r.attempts?.length) store.recordCascade(r.attempts);
       store.close();

@@ -122,7 +122,7 @@ function handle(msg) {
       return reply(id, {
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'ctx-holder', version: '0.12.0' },
+        serverInfo: { name: 'ctx-holder', version: '0.13.0' },
         instructions:
           'Saves tokens. Starting a code task: call context_for with the task to get the relevant code in a ' +
           'budget instead of reading many files. Project memory: recall before asking about past work; remember durable decisions.',

@@ -162,6 +162,16 @@ assert.equal(run2({ haiku: 'good' }, { allowPassingCheck: true }).stopped, undef
   assert.ok(calls.slice(1).every((c) => c.prompt.includes('PLAN: put 42 in answer.txt')), 'every tier gets the plan');
   assert.equal(g3.ok, true); assert.equal(g3.winner, 'sonnet');
   assert.ok(Math.abs(g3.planUsd - 0.1) < 1e-9 && Math.abs(g3.totalUsd - 0.2) < 1e-9, 'plan cost counted');
+  // from the command line the Opus plan is on by default; --no-plan, or Opus as the first tier, skips it
+  const viaCli = (...extra) => {
+    writeFileSync(join(repo, 'answer.txt'), 'old\n'); rmSync(log, { force: true });
+    spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'run', 'put 42 in answer.txt', '--verify', 'sh test/answer.test.sh', '--no-adaptive', ...extra],
+      { cwd: repo, env: { ...env, CTX_HOLDER_CLAUDE_BIN: fake2, FAKE_PLAN: JSON.stringify({ haiku: 'good', opus: 'good' }), FAKE_PROMPTS: log }, encoding: 'utf8' });
+    return readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).mode);
+  };
+  assert.deepEqual(viaCli(), ['plan', 'acceptEdits'], 'plans first by default');
+  assert.deepEqual(viaCli('--no-plan'), ['acceptEdits']);
+  assert.deepEqual(viaCli('--tiers', 'opus'), ['acceptEdits'], 'no separate plan when Opus does the work anyway');
 }
 
 // --- adaptive start: a tier that keeps failing gets skipped once it is cheaper to start higher

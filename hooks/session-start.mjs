@@ -21,7 +21,8 @@ safeMain(async () => {
   // After compaction or /clear, earlier file reads are no longer in context.
   if (input.session_id && (input.source === 'compact' || input.source === 'clear')) store.resetReadState(input.session_id);
   // Automatic context (opt-in) needs an index before the first prompt; build it now if missing.
-  if (['1', 'plan'].includes(process.env.CTX_HOLDER_AUTO_CONTEXT)) {
+  // (the default planning map relies on the MCP server indexing at start-up instead)
+  if (process.env.CTX_HOLDER_AUTO_CONTEXT === '1') {
     try { const { projectContext } = await import('../src/frugal/session.mjs'); const fc = projectContext(store.project); if (!fc.hasCache()) fc.index(); } catch { /* optional */ }
   }
   const { memories } = store.stats();

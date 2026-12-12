@@ -133,7 +133,8 @@ export function runCascade(opts) {
       const args = ['-p', `${task}\n\nDo not change any files. Explore the code as needed, then give a step-by-step implementation plan ` +
         '(which files and functions, what to change, in what order, and how to check it) as your final answer.',
       '--output-format', 'json', '--model', plan, '--permission-mode', 'plan', ...extraArgs];
-      if (budgetPerTier) args.push('--max-budget-usd', String(budgetPerTier));
+      // capped, so a planner that wanders cannot cost more than an attempt (default $1)
+      args.push('--max-budget-usd', String(budgetPerTier || 1));
       const r = spawnSync(claudeBin, args, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
       let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
       planUsd = Number(data.total_cost_usd) || 0;

@@ -109,6 +109,8 @@ const ra = new FrugalContext(dir, { cacheDir }).contextFor('session token refres
   assert.match(map, /<code-context source="ctx-holder" note="map of likely files, signatures only">/);
   assert.match(map, /refreshSession/);
   assert.doesNotMatch(prompt('session token refresh fails after expiry', { CTX_HOLDER_AUTO_CONTEXT: 'plan' }), /code-context/, 'plan maps only in plan mode');
+  assert.match(plan('PL3', 'plan a fix for session token refresh after expiry', {}), /note="map of likely files, signatures only"/, 'on by default while planning');
+  assert.doesNotMatch(plan('PL4', 'plan a fix for session token refresh after expiry', { CTX_HOLDER_AUTO_CONTEXT: '0' }), /code-context/, '0 turns it off');
 }
 assert.ok(ra.tokens < 8000 && ra.text.includes('refreshSession') && !/budget \d/.test(ra.text.split('\n')[0]), ra.text.split('\n')[0]);
 

@@ -36,20 +36,22 @@ safeMain(async () => {
   // Opt-in (CTX_HOLDER_AUTO_CONTEXT=1): add packed code for a new task without waiting for a
   // context_for call. Off by default: on the benchmark only ~30% of such tokens came from the
   // files the change needed, and no score-based gate we tried picked the good cases (PAPER.md 5.11).
-  // CTX_HOLDER_AUTO_CONTEXT=plan: only while planning, and only a map of signatures (no bodies):
-  // on the benchmark ~1,200 tokens covering ~8 files, including 59% of the files the change needed.
-  const auto = process.env.CTX_HOLDER_AUTO_CONTEXT;
-  if ((auto === '1' || (auto === 'plan' && planning)) && codeTerms(prompt).length >= 3) {
+  // While planning (the default, CTX_HOLDER_AUTO_CONTEXT=plan): a map of signatures, no bodies, once
+  // per task. On the benchmark ~1,200 tokens covering ~8 files, incl. 59% of the files the change
+  // needed. CTX_HOLDER_AUTO_CONTEXT=1 adds code packs to every new task too; 0 turns both off.
+  const auto = ['0', 'off', 'false'].includes(process.env.CTX_HOLDER_AUTO_CONTEXT) ? '0' : process.env.CTX_HOLDER_AUTO_CONTEXT === '1' ? '1' : 'plan';
+  if ((auto === '1' || (auto !== '0' && planning)) && codeTerms(prompt).length >= 3) {
     try {
       const fc = projectContext(store.project);
       if (fc.hasCache()) {
-        const r = fc.contextFor(prompt, { maxTokens: envInt('CTX_HOLDER_AUTO_TOKENS', 1500), dedupe: false, skeletonsOnly: auto === 'plan' });
+        const map = planning; // while planning, a map; otherwise (CTX_HOLDER_AUTO_CONTEXT=1) code
+        const r = fc.contextFor(prompt, { maxTokens: envInt('CTX_HOLDER_AUTO_TOKENS', 1500), dedupe: false, skeletonsOnly: map });
         const top = r.files.slice(0, 3);
         const last = (store.getKV('auto:' + input.session_id) || '').split('\n');
         // once per task: skip when the best files are mostly the ones already added
         if (top.length && top.filter((f) => last.includes(f)).length * 2 < top.length) {
           store.setKV('auto:' + input.session_id, top.join('\n'));
-          out.push(`<code-context source="ctx-holder" note="${auto === 'plan' ? 'map of likely files, signatures only' : 'added automatically; may be partly irrelevant'}">`, r.text, '</code-context>');
+          out.push(`<code-context source="ctx-holder" note="${map ? 'map of likely files, signatures only' : 'added automatically; may be partly irrelevant'}">`, r.text, '</code-context>');
                   }
       }
     } catch { /* never block a prompt */ }

@@ -117,7 +117,7 @@ It splits the bill into cache writes, cache reads, output and input, shows subag
 node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
 ```
 
-It first checks that your check fails right now (if it already passes, it can't tell a fix from no change, so it stops). Then it runs Haiku in a scratch copy of your repo and runs your check. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. An attempt that changes nothing, or edits an existing test to make it pass, counts as a failure. Once a repo has enough history, a model that keeps failing there is skipped. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
+It first checks that your check fails right now (if it already passes, it can't tell a fix from no change, so it stops). Then Opus writes a plan once, read-only and capped at $1 (`--no-plan` skips this). Haiku carries out the plan in a scratch copy of your repo, and your check runs. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. An attempt that changes nothing, or edits an existing test to make it pass, counts as a failure. Once a repo has enough history, a model that keeps failing there is skipped. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
 
 **3. A cheaper model that asks Opus.** Claude Code's advisor tool lets a cheaper model consult Opus at hard decisions:
 
@@ -130,14 +130,14 @@ node /path/to/ctx-holder/src/cli.mjs profile off       # back to your own settin
 **4. With opusplan.** Claude Code's `opusplan` model answers with Opus in plan mode and Sonnet once you approve the plan. ctx-holder adapts to that:
 
 - **Leaner planning.** On approval, the conversation moves to Sonnet, whose cache starts empty, so everything in context is written once more. The read guard counts that extra write when you're planning on Opus, so it outlines big files more readily. The first planning prompt of a session also gets a one-line pointer to `context_for` (`CTX_HOLDER_PLAN_HINT=0` turns it off).
-- **A map for planning, opt-in.** `CTX_HOLDER_AUTO_CONTEXT=plan` adds a signatures-only map of the likely files to your first planning prompt. On the benchmark that was about 1,200 tokens covering 8 files, including 59% of the files the change needed.
+- **A map for planning.** Your first planning prompt for a task gets a signatures-only map of the likely files. On the benchmark that was about 1,200 tokens covering 8 files, including 59% of the files the change needed. `CTX_HOLDER_AUTO_CONTEXT=0` turns it off.
 - **Plans are kept.** An approved plan is saved as a project memory (`CTX_HOLDER_SAVE_PLANS=0` turns it off). It survives `/clear` and compaction, `recall` finds it, and new sessions are told it exists without it being pasted in.
 - **Is it paying off?** `cost` splits spend into planning and the rest, counts model switches and what their cache rewrites cost, and compares with all-Opus and all-Sonnet.
 - **A warning near 200k.** One user report says plan mode moves from Opus to Sonnet past 200k tokens of context ([#65512](https://github.com/anthropics/claude-code/issues/65512)). The status line warns from 160k when Opus is answering in what looks like an opusplan session.
-- **Opus plans, the cheapest model that passes builds.** `run --plan opus` asks Opus for a plan once, read-only, then gives it to Haiku, Sonnet and Opus in turn until your check passes:
+- **Opus plans, the cheapest model that passes builds.** `run` now asks Opus for a plan once, read-only, then gives it to Haiku, Sonnet and Opus in turn until your check passes (`--no-plan` to skip the plan):
 
 ```bash
-node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test" --plan opus
+node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
 ```
 
 **What the evidence says.** On 31 tasks where the same Claude Code version ran Opus 4.8, Sonnet 5 and Haiku 4.5, with provider-billed costs ([PointFive data](https://github.com/PointFiveLabs/ai-efficiency-benchmark)):
@@ -257,7 +257,7 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
 | `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
 | `CTX_HOLDER_GUARD_COST_AWARE` | on | `0` outlines big files however long the conversation already is |
-| `CTX_HOLDER_AUTO_CONTEXT` | off | `1` adds packed code to a new task's first prompt without waiting for `context_for` (off because on the benchmark only ~30% of it was code the change needed); `plan` adds a signatures-only map, in plan mode only |
+| `CTX_HOLDER_AUTO_CONTEXT` | `plan` | In plan mode, adds a signatures-only map of the likely files to a new task's first prompt. `1` also adds packed code outside plan mode (only ~30% of it was code the change needed on the benchmark); `0` turns both off |
 | `CTX_HOLDER_PLAN_HINT` | on | `0` drops the one-line `context_for` pointer in plan mode |
 | `CTX_HOLDER_SAVE_PLANS` | on | `0` stops saving approved plans as memories |
 | `CTX_HOLDER_AUTO_TOKENS` | 1500 | Most tokens added that way |

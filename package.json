@@ -1,6 +1,6 @@
 {
   "name": "ctx-holder",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Spend fewer tokens in Claude Code: model-free context selection (BM25F, git history, import graph, skeletons, knapsack) plus long-term project memory. MCP server + hooks, zero dependencies.",
   "type": "module",
   "engines": {
