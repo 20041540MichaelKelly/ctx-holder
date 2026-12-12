@@ -90,6 +90,35 @@ assert.equal(JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' 
   assert.ok(tools >= 6, 'MCP server works through the re-exec');
 }
 
+// approved plans become memories: recalled later, pointed to (not pasted) at session start, newest 5 kept
+{
+  const { planFiles, planText } = await import('../src/plans.mjs');
+  assert.deepEqual(planFiles('1. Edit `src/auth.ts` and lib/retry.py\n2. Test in tests/test_auth.py (auth.ts again)'), ['src/auth.ts', 'lib/retry.py', 'tests/test_auth.py', 'auth.ts']);
+  mkdirSync(join(proj, '.claude', 'plans'), { recursive: true });
+  writeFileSync(join(proj, '.claude', 'plans', 'p.md'), '# Plan\nTouch src/auth.ts');
+  assert.equal(planText({ cwd: proj, tool_input: {} }, { env: { CLAUDE_CONFIG_DIR: join(proj, 'nowhere') } }), '# Plan\nTouch src/auth.ts', 'newest recent plan file');
+  for (let i = 1; i <= 7; i++) hook('plan.mjs', { cwd: proj, tool_name: 'ExitPlanMode', tool_input: { plan: `Plan ${i}: rotate the refresh token in src/auth.ts before expiry, step ${i}` } });
+  const r = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'continue the refresh token rotation plan' });
+  assert.match(r.stdout, /Approved plan \(\d{4}-\d\d-\d\d\): Plan 7: rotate the refresh token/);
+  const start = JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' }).stdout).hookSpecificOutput.additionalContext;
+  assert.match(start, /Latest approved plan: memory #\d+ from \d{4}-\d\d-\d\d \(src\/auth\.ts\)/);
+  assert.doesNotMatch(start, /Plan 7: rotate/, 'the plan itself is not pasted into every session');
+  const { Store } = await import('../src/store.mjs');
+  const st = new Store({ dbPath: join(proj, 'test.db'), project: proj });
+  assert.equal(st.db.prepare(`SELECT COUNT(*) AS n FROM memories WHERE kind = 'plan'`).get().n, 5);
+  st.close();
+}
+
+// status line: near 200k on Opus in an opusplan-looking session (Sonnet answered earlier), warn
+{
+  const tp = join(proj, 'opl.jsonl');
+  const call = (model, read) => JSON.stringify({ type: 'assistant', message: { id: 'm' + read, model, usage: { input_tokens: 10, cache_creation_input_tokens: 1000, cache_read_input_tokens: read } } });
+  writeFileSync(tp, [call('claude-sonnet-5-5', 1000), call('claude-opus-5-5', 170000)].join('\n') + '\n');
+  const sl = (model) => spawnSync(process.execPath, ['--no-warnings', join(root, 'scripts', 'statusline.mjs')], { input: JSON.stringify({ transcript_path: tp, model: { id: model }, cwd: proj }), encoding: 'utf8', env }).stdout;
+  assert.match(sl('claude-opus-5-5'), /⚠ 171k context: opusplan may leave Opus past 200k/);
+  assert.doesNotMatch(sl('claude-sonnet-5-5'), /⚠/, 'only while Opus answers');
+}
+
 const up = hook('user-prompt-submit.mjs', { cwd: proj, prompt: 'fix the refresh token bug in auth' });
 console.log('--- UserPromptSubmit output ---\n' + up.stdout);
 assert.match(up.stdout, /JWT/);

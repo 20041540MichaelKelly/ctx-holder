@@ -12,6 +12,8 @@
 // (offset/limit) are never touched.
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { priceOf } from './pricing.mjs';
 import { parseFile } from './frugal/parse.mjs';
 import { unitize } from './frugal/pack.mjs';
@@ -117,14 +119,33 @@ const FOLLOW_UPS = 0.76, FOLLOW_UP_SHARE = 0.038, CHARS_PER_TOKEN = 3, CALL_OUTP
  * tokens; w, r, o: cache-write, cache-read and output prices relative to base input.
  * Unknown model or no transcript: yes (the guard's behaviour before this check).
  */
-export function outlinePays({ full, outline, state, env = process.env }) {
+export function outlinePays({ full, outline, state, env = process.env, planSwitch = false }) {
   if (env.CTX_HOLDER_GUARD_COST_AWARE === '0' || !state) return true;
   const p = priceOf(state.model);
   if (!p) return true;
   const S = Math.max(0, full - outline - FOLLOW_UP_SHARE * full) * (4 / CHARS_PER_TOKEN);
   const T = Math.min(50, state.calls);
   const w = p.w5m / p.in, r = p.read / p.in, o = p.out / p.in;
-  return S * (w + r * T) > FOLLOW_UPS * (r * state.prefix + o * CALL_OUTPUT);
+  // Planning under opusplan: when the plan is approved the conversation moves to Sonnet, whose
+  // cache starts empty, so every token in context is written once more at Sonnet's cache-write
+  // price and then read on each building turn (T again as the guess), all in Opus-input units.
+  let after = 0;
+  if (planSwitch) { const q = priceOf(env.ANTHROPIC_DEFAULT_SONNET_MODEL || 'sonnet'); if (q) after = (q.w5m + q.read * T) / p.in; }
+  return S * (w + r * T + after) > FOLLOW_UPS * (r * state.prefix + o * CALL_OUTPUT);
+}
+
+/**
+ * Will approving this plan move the conversation to another model (opusplan)? Planning on Opus
+ * suggests it, unless the configured model is plainly Opus. A wrong guess only makes outlines
+ * slightly more likely, which was the guard's behaviour before it weighed costs at all.
+ */
+export function planSwitchLikely(permissionMode, model, env = process.env) {
+  if (permissionMode !== 'plan' || !/opus/i.test(model || '')) return false;
+  let configured = env.ANTHROPIC_MODEL || '';
+  if (!configured) {
+    try { configured = JSON.parse(readFileSync(join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json'), 'utf8')).model || ''; } catch { /* none */ }
+  }
+  return !/^(opus|claude-opus)/i.test(configured);
 }
 
 export function guardRead({ session, filePath, relPath, input, text, task, store, env = process.env, getState = null }) {
@@ -149,7 +170,8 @@ export function guardRead({ session, filePath, relPath, input, text, task, store
   const firstLook = !prev; // once Claude has seen a file in this session, later versions come back in full
   if (min > 0 && firstLook && full >= min && PARSEABLE.test(filePath)) {
     const v = skeletonView(relPath, text, task);
-    if (v && v.tokens < full * 0.7 && outlinePays({ full, outline: v.tokens, state: getState?.(), env })) {
+    const state = v && v.tokens < full * 0.7 ? getState?.() : null;
+    if (v && v.tokens < full * 0.7 && outlinePays({ full, outline: v.tokens, state, env, planSwitch: planSwitchLikely(input.permissionMode, state?.model, env) })) {
       store.setReadState(session, filePath, h, 'skeleton');
       const header = `⋯ [ctx-holder] ${relPath} is large (${lines} lines, ~${full} tokens), so this is an outline (~${v.tokens} tokens). ` +
         `Shown lines are verbatim but numbered within this outline, not the file: each "⋯ hidden" line gives the real file lines it stands for, ` +

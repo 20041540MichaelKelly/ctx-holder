@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 
-export const KINDS = ['decision', 'fact', 'gotcha', 'todo', 'preference', 'summary'];
+export const KINDS = ['decision', 'fact', 'gotcha', 'todo', 'preference', 'summary', 'plan'];
 
 const WEIGHTS = { rel: 1.0, rec: 0.5, imp: 0.7 };
 const RECENCY_DECAY_PER_HOUR = 0.995; // ~0.5 after 6 days
@@ -234,8 +234,9 @@ export class Store {
 
   /** Highest-value memories for a session brief: importance then recency, within budget. */
   brief({ tokenBudget = 600, limit = 15 } = {}) {
+    // Plans are long; the brief points to the latest one instead (latestPlan) and recall finds them.
     const rows = this.db.prepare(
-      `SELECT * FROM memories WHERE project = ?
+      `SELECT * FROM memories WHERE project = ? AND kind != 'plan'
        ORDER BY importance DESC, accessed_at DESC LIMIT 100`
     ).all(this.project);
     const out = [];
@@ -248,6 +249,19 @@ export class Store {
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  /** The newest saved plan for this project, if any. */
+  latestPlan() {
+    return this.db.prepare(`SELECT * FROM memories WHERE project = ? AND kind = 'plan' ORDER BY created_at DESC LIMIT 1`).get(this.project) || null;
+  }
+
+  /** Delete all but the newest n memories of a kind in this project. */
+  keepNewest(kind, n) {
+    this.db.prepare(
+      `DELETE FROM memories WHERE project = ? AND kind = ? AND id NOT IN
+       (SELECT id FROM memories WHERE project = ? AND kind = ? ORDER BY created_at DESC, id DESC LIMIT ?)`
+    ).run(this.project, kind, this.project, kind, n);
   }
 
   recent(limit = 10) {

@@ -25,7 +25,7 @@ safeMain(async () => {
     const rel = relative(store.project, filePath);
     const relPath = rel && !rel.startsWith('..') ? rel : filePath;
     const task = store.getKV('prompt:' + input.session_id) || '';
-    const r = guardRead({ session: input.session_id, filePath, relPath, input: ti, text, task, store, getState: () => promptState(input.transcript_path) });
+    const r = guardRead({ session: input.session_id, filePath, relPath, input: { ...ti, permissionMode: input.permission_mode }, text, task, store, getState: () => promptState(input.transcript_path) });
     if (!r) return;
     // Claude Code only accepts a replacement in the tool's own output shape; for Read that is
     // {type: 'text', file: {filePath, content, numLines, startLine, totalLines}}.

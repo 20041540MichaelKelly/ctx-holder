@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { skeletonView, outlinePays, promptState } from '../src/readguard.mjs';
+import { skeletonView, outlinePays, promptState, planSwitchLikely } from '../src/readguard.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const proj = mkdtempSync(join(tmpdir(), 'ctxrg-'));
@@ -95,6 +95,16 @@ assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-
 assert.equal(outlinePays({ full: 10000, outline: 4800, state: null }), true, 'no transcript: outline as before');
 assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('some-unknown-model', 9e6, 1) }), true, 'unknown prices: outline as before');
 assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-5', 600000, 10), env: { CTX_HOLDER_GUARD_COST_AWARE: '0' } }), true);
+// planning under opusplan: the switch to Sonnet rewrites the whole context, which tips this case
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-5', 300000, 10), env: {} }), false);
+assert.equal(outlinePays({ full: 10000, outline: 4800, state: ps('claude-opus-5-5', 300000, 10), env: {}, planSwitch: true }), true);
+{
+  const noCfg = { CLAUDE_CONFIG_DIR: proj };
+  assert.equal(planSwitchLikely('plan', 'claude-opus-5-5', noCfg), true, 'planning on Opus: likely opusplan');
+  assert.equal(planSwitchLikely('plan', 'claude-opus-5-5', { ...noCfg, ANTHROPIC_MODEL: 'opus' }), false, 'plain Opus stays on Opus');
+  assert.equal(planSwitchLikely('default', 'claude-opus-5-5', noCfg), false);
+  assert.equal(planSwitchLikely('plan', 'claude-sonnet-5-5', noCfg), false);
+}
 // promptState reads the latest call's prompt size from the transcript; through the hook, a big prompt means the full file
 const tpath = join(proj, 'transcript.jsonl');
 const usage = (r) => ({ input_tokens: 10, cache_creation_input_tokens: 2000, cache_read_input_tokens: r, output_tokens: 50 });

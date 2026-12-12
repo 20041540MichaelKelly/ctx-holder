@@ -97,7 +97,7 @@ Everything Claude is shown is verbatim source, so edits anchored on it still app
 
 ## Make Opus runs cost less
 
-Cutting tokens only goes so far: Opus 5.5 lists at twice Sonnet 5.5's price and 40 times Haiku 5.5's. To get close to the cheaper models' cost, most of the work has to run on a cheaper model, with Opus kept for what needs it. ctx-holder gives you three ways to do that, plus a way to see where your money goes.
+Cutting tokens only goes so far: Opus 5.5 lists at twice Sonnet 5.5's price and 40 times Haiku 5.5's. To get close to the cheaper models' cost, most of the work has to run on a cheaper model, with Opus kept for what needs it. ctx-holder gives you several ways to do that, plus a way to see where your money goes.
 
 [![Watch the 82-second demo](docs/cost-demo-poster.jpg)](docs/cost-demo.mp4)
 
@@ -125,6 +125,19 @@ It first checks that your check fails right now (if it already passes, it can't 
 node /path/to/ctx-holder/src/cli.mjs profile advised   # Sonnet does the work, Opus advises
 node /path/to/ctx-holder/src/cli.mjs profile frugal    # Haiku does the work, Opus advises, Haiku subagents
 node /path/to/ctx-holder/src/cli.mjs profile off       # back to your own settings
+```
+
+**4. With opusplan.** Claude Code's `opusplan` model answers with Opus in plan mode and Sonnet once you approve the plan. ctx-holder adapts to that:
+
+- **Leaner planning.** On approval, the conversation moves to Sonnet, whose cache starts empty, so everything in context is written once more. The read guard counts that extra write when you're planning on Opus, so it outlines big files more readily. The first planning prompt of a session also gets a one-line pointer to `context_for` (`CTX_HOLDER_PLAN_HINT=0` turns it off).
+- **A map for planning, opt-in.** `CTX_HOLDER_AUTO_CONTEXT=plan` adds a signatures-only map of the likely files to your first planning prompt. On the benchmark that was about 1,200 tokens covering 8 files, including 59% of the files the change needed.
+- **Plans are kept.** An approved plan is saved as a project memory (`CTX_HOLDER_SAVE_PLANS=0` turns it off). It survives `/clear` and compaction, `recall` finds it, and new sessions are told it exists without it being pasted in.
+- **Is it paying off?** `cost` splits spend into planning and the rest, counts model switches and what their cache rewrites cost, and compares with all-Opus and all-Sonnet.
+- **A warning near 200k.** One user report says plan mode moves from Opus to Sonnet past 200k tokens of context ([#65512](https://github.com/anthropics/claude-code/issues/65512)). The status line warns from 160k when Opus is answering in what looks like an opusplan session.
+- **Opus plans, the cheapest model that passes builds.** `run --plan opus` asks Opus for a plan once, read-only, then gives it to Haiku, Sonnet and Opus in turn until your check passes:
+
+```bash
+node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test" --plan opus
 ```
 
 **What the evidence says.** On 31 tasks where the same Claude Code version ran Opus 4.8, Sonnet 5 and Haiku 4.5, with provider-billed costs ([PointFive data](https://github.com/PointFiveLabs/ai-efficiency-benchmark)):
@@ -244,7 +257,9 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
 | `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
 | `CTX_HOLDER_GUARD_COST_AWARE` | on | `0` outlines big files however long the conversation already is |
-| `CTX_HOLDER_AUTO_CONTEXT` | off | `1` adds packed code to a new task's first prompt without waiting for `context_for` (off because on the benchmark only ~30% of it was code the change needed) |
+| `CTX_HOLDER_AUTO_CONTEXT` | off | `1` adds packed code to a new task's first prompt without waiting for `context_for` (off because on the benchmark only ~30% of it was code the change needed); `plan` adds a signatures-only map, in plan mode only |
+| `CTX_HOLDER_PLAN_HINT` | on | `0` drops the one-line `context_for` pointer in plan mode |
+| `CTX_HOLDER_SAVE_PLANS` | on | `0` stops saving approved plans as memories |
 | `CTX_HOLDER_AUTO_TOKENS` | 1500 | Most tokens added that way |
 | `CTX_HOLDER_SAVINGS` | on | `0` hides the savings lines in the chat |
 | `CTX_HOLDER_USD_PER_MTOK` | unset | Your input price per million tokens, to show dollars |
@@ -282,7 +297,7 @@ node src/cli.mjs doctor                             # checks Node, git and Claud
 Everything above counts tokens offline. Whether ctx-holder makes a real Claude Code session cheaper, without solving fewer tasks, needs paid runs, and it hasn't been measured yet. `bench/agent/ab.mjs` does it on your own API key:
 
 - **144 real bug fixes** (106 from click, 26 from jinja, 6 from requests, 3 each from flask and markupsafe; `--limit` mixes repos evenly). In each one, the commit's new tests fail on the code before the fix and pass after it (the SWE-bench recipe), checked again on your machine before anything is spent.
-- **Arms, same prompt:** plain Claude Code; Claude Code with ctx-holder (`ctx`); the same with automatic first-prompt context (`auto`); and, for the model cascade, Opus told which test must pass (`opus-check`) against `ctx-holder run` trying Haiku, then Sonnet, then Opus (`cascade`). Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
+- **Arms, same prompt:** plain Claude Code; Claude Code with ctx-holder (`ctx`); the same with automatic first-prompt context (`auto`); `opusplan` with and without ctx-holder (`opusplan`, `opusplan-ctx`: Claude Code turns plan approval off in headless runs, so the plan is made in one run and built in a resumed run of the same session); and, for the model cascade, Opus told which test must pass (`opus-check`) against `ctx-holder run` trying Haiku, then Sonnet, then Opus (`cascade`), and the same after one Opus plan (`plan-cascade`). Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
 - **Realistic wording:** `--prompt issue` uses the GitHub issue the fix closed instead of the commit message, where one is linked.
 - **Scored by the hidden tests**, priced from the API's own usage numbers, compared task by task with confidence intervals.
 

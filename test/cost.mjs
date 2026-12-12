@@ -1,7 +1,7 @@
 // Cost analyzer, model cascade and profiles, with no network and a fake `claude`.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,30 @@ lines[lines.length - 1].totalCostUSD = rep.actual.total; // Claude Code's total 
 writeFileSync(join(pdir, 'sess1.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
 txt = formatReport(combine([analyzeSession(join(pdir, 'sess1.jsonl'))]));
 assert.match(txt, /cache writes/); assert.match(txt, /all on sonnet/);
+// opusplan: two Opus calls in plan mode, then Sonnet; Sonnet's first call rewrites the 40k-token conversation
+{
+  const opl = [
+    { type: 'user', permissionMode: 'plan', message: { role: 'user', content: 'plan the fix' } },
+    { type: 'assistant', message: { id: 'p1', model: 'claude-opus-5-5', content: [], usage: u(20000, 0, 200) } },
+    { type: 'assistant', message: { id: 'p2', model: 'claude-opus-5-5', content: [], usage: u(20000, 20000, 400) } },
+    { type: 'user', permissionMode: 'default', message: { role: 'user', content: 'go' } },
+    { type: 'assistant', message: { id: 'b1', model: 'claude-sonnet-5-5', content: [], usage: u(41000, 0, 300) } },
+    { type: 'assistant', message: { id: 'b2', model: 'claude-sonnet-5-5', content: [], usage: u(500, 41000, 100) } },
+  ];
+  const f = join(pdir, 'opusplan.jsonl');
+  writeFileSync(f, opl.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const r = analyzeSession(f);
+  assert.equal(r.switches.n, 1);
+  assert.equal(r.switches.tokens, 40005, 'the earlier prompt, rewritten at the switch');
+  assert.ok(Math.abs(r.switches.usd - 40005 * (2.5 - 0.1) / 1e6) < 1e-9);
+  assert.ok(Math.abs(r.phases.plan.total - (callCost('claude-opus-5-5', u(20000, 0, 200)).total + callCost('claude-opus-5-5', u(20000, 20000, 400)).total)) < 1e-9);
+  // all on Sonnet: the rewrite would have been a cache read
+  const sonnetAll = opl.filter((x) => x.type === 'assistant').reduce((s0, x, i) => s0 + callCost('sonnet', i === 2 ? u(41000 - 40005, 40005, 300) : x.message.usage).total, 0);
+  assert.ok(Math.abs(r.repriced.sonnet.total - sonnetAll) < 1e-9);
+  const t2 = formatReport(combine([r]));
+  assert.match(t2, /Model switches: 1 in 1 session/); assert.match(t2, /planning +\$/); assert.match(t2, /all on opus/);
+  rmSync(f);
+}
 const cli = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'cost', '--all', '--days', '3650'], { env, encoding: 'utf8' });
 assert.match(cli.stdout, /1 session\(s\), 4 API calls/, cli.stdout + cli.stderr);
 
@@ -109,6 +133,8 @@ execFileSync('git', ['-C', repo, 'add', '.']); execFileSync('git', ['-C', repo, 
 const fake2 = join(home, 'fake2.cjs');
 writeFileSync(fake2, `#!/usr/bin/env node
 const fs = require('fs'); const a = process.argv.slice(2); const model = a[a.indexOf('--model') + 1];
+if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, JSON.stringify({ model, mode: a[a.indexOf('--permission-mode') + 1], prompt: a[a.indexOf('-p') + 1] }) + '\\n');
+if (a[a.indexOf('--permission-mode') + 1] === 'plan') { console.log(JSON.stringify({ total_cost_usd: 0.1, num_turns: 3, result: 'PLAN: put 42 in answer.txt' })); process.exit(0); }
 const plan = JSON.parse(process.env.FAKE_PLAN)[model];
 if (plan === 'tamper') fs.writeFileSync('test/answer.test.sh', 'true\\n');
 if (plan === 'good') fs.writeFileSync('answer.txt', '42\\n');
@@ -125,6 +151,18 @@ assert.equal(readFileSync(join(repo, 'answer.txt'), 'utf8'), '42\n');
 g2 = run2({ haiku: 'good' });
 assert.equal(g2.stopped, 'check-already-passes'); assert.equal(g2.attempts.length, 0);
 assert.equal(run2({ haiku: 'good' }, { allowPassingCheck: true }).stopped, undefined);
+// --plan opus: one read-only planning run, its plan handed to every tier, its cost counted
+{
+  writeFileSync(join(repo, 'answer.txt'), 'old\n');
+  const log = join(home, 'prompts.jsonl'); process.env.FAKE_PROMPTS = log;
+  const g3 = run2({ haiku: 'nothing', sonnet: 'good' }, { plan: 'opus' });
+  delete process.env.FAKE_PROMPTS;
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(calls.map((c) => [c.model, c.mode]), [['opus', 'plan'], ['haiku', 'acceptEdits'], ['sonnet', 'acceptEdits']]);
+  assert.ok(calls.slice(1).every((c) => c.prompt.includes('PLAN: put 42 in answer.txt')), 'every tier gets the plan');
+  assert.equal(g3.ok, true); assert.equal(g3.winner, 'sonnet');
+  assert.ok(Math.abs(g3.planUsd - 0.1) < 1e-9 && Math.abs(g3.totalUsd - 0.2) < 1e-9, 'plan cost counted');
+}
 
 // --- adaptive start: a tier that keeps failing gets skipped once it is cheaper to start higher
 const { chooseStart, parseTiers } = await import('../src/cascade.mjs');

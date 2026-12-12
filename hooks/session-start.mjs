@@ -21,11 +21,12 @@ safeMain(async () => {
   // After compaction or /clear, earlier file reads are no longer in context.
   if (input.session_id && (input.source === 'compact' || input.source === 'clear')) store.resetReadState(input.session_id);
   // Automatic context (opt-in) needs an index before the first prompt; build it now if missing.
-  if (process.env.CTX_HOLDER_AUTO_CONTEXT === '1') {
+  if (['1', 'plan'].includes(process.env.CTX_HOLDER_AUTO_CONTEXT)) {
     try { const { projectContext } = await import('../src/frugal/session.mjs'); const fc = projectContext(store.project); if (!fc.hasCache()) fc.index(); } catch { /* optional */ }
   }
   const { memories } = store.stats();
   const rows = memories ? store.brief({ tokenBudget: envInt('CTX_HOLDER_BRIEF_TOKENS', 600) }) : [];
+  const plan = memories ? store.latestPlan() : null;
   store.close();
 
   // Kept short on purpose: this text is sent with every request of the session.
@@ -35,6 +36,10 @@ safeMain(async () => {
       (memories ? ` ${memories} project memories are stored: use \`recall\` before asking about past work.` : ''),
   ];
   if (rows.length) lines.push('Most important memories:', ...rows.map((r) => '- ' + formatMemory(r)));
+  if (plan && Date.now() - Number(plan.created_at) < 7 * 864e5) {
+    const files = String(plan.files || '').split(' ').filter(Boolean).slice(0, 4).join(', ');
+    lines.push(`Latest approved plan: memory #${plan.id} from ${new Date(Number(plan.created_at)).toISOString().slice(0, 10)}${files ? ` (${files})` : ''}; recall it if the user continues that work.`);
+  }
   // A line for the user (systemMessage is shown to the user and never sent to Claude), so it is
   // plain that ctx-holder is running: most of what it does is otherwise invisible.
   let tip = null;

@@ -48,7 +48,7 @@ const wanted = {
   SessionEnd: cmd('harvest.mjs'),
 };
 // [event, matcher, script]: tool hooks need a matcher
-const TOOL_HOOKS = [['PostToolUse', '^mcp__.*ctx-holder.*__context_for$', 'savings.mjs'], ['PostToolUse', '^Read$', 'read-guard.mjs']];
+const TOOL_HOOKS = [['PostToolUse', '^mcp__.*ctx-holder.*__context_for$', 'savings.mjs'], ['PostToolUse', '^Read$', 'read-guard.mjs'], ['PostToolUse', '^ExitPlanMode$', 'plan.mjs']];
 let changed = false;
 const all = [...Object.entries(wanted).map(([e, c]) => [e, null, c]), ...TOOL_HOOKS.map(([e, m, f]) => [e, m, cmd(f)])];
 for (const [event, matcher, command] of all) {

@@ -13,7 +13,11 @@
 //   --max-usd-per-run 3     passed to claude --max-budget-usd
 //   --timeout-min 20        kill a run after this long (counted as a failure)
 //   --arms plain,ctx        arms to run: plain, ctx (the plugin as shipped), auto (plus
-//                           CTX_HOLDER_AUTO_CONTEXT=1), opus-check and cascade (see below)
+//                           CTX_HOLDER_AUTO_CONTEXT=1), opus-check, cascade and plan-cascade
+//                           (with the task's check), opusplan and opusplan-ctx (see below)
+// opusplan arms: Claude Code turns plan approval off in headless runs, so the plan is made in
+// one run (--model opusplan --permission-mode plan, answered by Opus) and built in a resumed run
+// of the same session (acceptEdits, answered by Sonnet), costs summed.
 //   --bypass                --permission-mode bypassPermissions instead of the allowlist below
 //   --out bench/agent/runs  results directory (results.jsonl, preflight.json, report.md)
 //   --keep                  keep each run's working copy
@@ -52,7 +56,9 @@ const REPOS = process.env.AB_REPOS_DIR || join(homedir(), '.cache', 'ctx-holder-
 const RESULTS = join(OUT, 'results.jsonl');
 let CLI_VERSION = null;
 
-const CHECK_ARMS = new Set(['opus-check', 'cascade']);
+const CHECK_ARMS = new Set(['opus-check', 'cascade', 'plan-cascade']);
+const PLUGIN_ARMS = new Set(['ctx', 'auto', 'opusplan-ctx']);
+const OPUSPLAN_ARMS = new Set(['opusplan', 'opusplan-ctx']);
 const shq = (x) => `'${x.replace(/'/g, `'\\''`)}'`;
 const checkCmd = (t) => `python -m pytest -q -p no:cacheprovider ${t.f2p.map(shq).join(' ')}`;
 const PROMPT_KIND = flag('--prompt', 'commit');
@@ -66,8 +72,10 @@ const CHECK_PROMPT = (t) => `${PROMPT(t)}\n\nThe check \`${checkCmd(t)}\` fails 
 // if that matters to you).
 const ALLOWED = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(python:*)', 'Bash(python3:*)', 'Bash(pytest:*)',
   'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git status:*)', 'Bash(git grep:*)', 'Bash(git blame:*)',
-  'Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(grep:*)', 'Bash(rg:*)', 'Bash(find:*)', 'Bash(wc:*)', 'Bash(sed -n:*)',
-  'mcp__plugin_ctx-holder_ctx-holder__context_for', 'mcp__plugin_ctx-holder_ctx-holder__recall', 'mcp__plugin_ctx-holder_ctx-holder__get_file_summary'];
+  'Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(grep:*)', 'Bash(rg:*)', 'Bash(find:*)', 'Bash(wc:*)', 'Bash(sed -n:*)'];
+// Only arms with the plugin allow its tools: in plan mode Claude Code shows the allow rules to the
+// model, so naming them in other arms would leak the tool's name into their prompts.
+const ALLOWED_CTX = ['mcp__plugin_ctx-holder_ctx-holder__context_for', 'mcp__plugin_ctx-holder_ctx-holder__recall', 'mcp__plugin_ctx-holder_ctx-holder__get_file_summary'];
 
 // Round-robin across repositories (newest first within each), so --limit N gives a mix
 const loadTasks = () => {
@@ -114,9 +122,10 @@ function preflight(tasks) {
 
 /** Script for the stand-in API: read each changed file, then write the known fix. */
 const cwdOf = (body) => (JSON.stringify([body.system, body.messages]).match(/Primary working directory: ([^\\\s]+)/) || [])[1];
-function mockScript(t, ws) {
+function mockScript(t, ws, arm) {
   if (process.env.AB_MOCK_NOOP) return [{ text: 'Nothing changed.' }]; // negative control
   const r = repoDir(t), steps = [];
+  if (OPUSPLAN_ARMS.has(arm) || arm === 'plan-cascade') steps.push({ text: `Plan: change ${t.srcFiles.join(', ')}.` }); // the planning run's answer
   for (const f of t.srcFiles) {
     let content = null;
     try { content = git(r, 'show', `${t.fix}:${f}`); } catch { continue; }
@@ -148,39 +157,58 @@ async function runOne(t, arm, rep) {
     DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_ERROR_REPORTING: '1',
   };
   if (process.env.ANTHROPIC_BASE_URL && !MOCK) env.ANTHROPIC_BASE_URL = process.env.ANTHROPIC_BASE_URL;
-  if (arm === 'ctx' || arm === 'auto') Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
+  if (PLUGIN_ARMS.has(arm)) Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_INDEX_DIR: join(ws, 'idx') });
   if (arm === 'auto') env.CTX_HOLDER_AUTO_CONTEXT = '1';
   if (MOCK) {
     const { startMock } = await import('../../test/e2e/mock-anthropic.mjs');
-    mock = await startMock(mockScript(t, repo));
+    mock = await startMock(mockScript(t, repo, arm));
     Object.assign(env, { ANTHROPIC_BASE_URL: mock.url, ANTHROPIC_API_KEY: 'sk-ant-mock' });
   }
-  const perms = has('--bypass') ? ['--permission-mode', 'bypassPermissions'] : ['--allowedTools', ALLOWED.join(',')];
-  const model = arm === 'opus-check' ? 'opus' : arm === 'cascade' ? 'haiku,sonnet,opus' : MODEL;
-  let cmd, args;
-  if (arm === 'cascade') {
+  const perms = has('--bypass') ? ['--permission-mode', 'bypassPermissions'] : ['--allowedTools', [...ALLOWED, ...(PLUGIN_ARMS.has(arm) ? ALLOWED_CTX : [])].join(',')];
+  const model = arm === 'opus-check' ? 'opus' : arm.endsWith('cascade') ? 'haiku,sonnet,opus' : OPUSPLAN_ARMS.has(arm) ? 'opusplan' : MODEL;
+  const plugin = PLUGIN_ARMS.has(arm) ? ['--plugin-dir', ROOT] : [];
+  const execClaude = (cmdArgs) => new Promise((res) => {
+    const p = spawn(CLAUDE, cmdArgs, { cwd: repo, env });
+    let so = '', se = '', killed = false;
+    p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', (c) => (se += c));
+    const timer = setTimeout(() => { killed = true; p.kill('SIGKILL'); }, TIMEOUT);
+    p.on('close', (code) => { clearTimeout(timer); res({ code, so, se, killed }); });
+  });
+  const lastJson = (so) => { try { return JSON.parse(so.trim().split('\n').pop()); } catch { return {}; } };
+  let cmd, args, opusplanRun = null;
+  if (OPUSPLAN_ARMS.has(arm)) {
+    const t0p = Date.now();
+    const common = ['--model', 'opusplan', '--output-format', 'json', '--max-budget-usd', String(RUN_USD), ...perms, ...plugin];
+    const r1 = await execClaude(['-p', `${PROMPT(t)}\n\nPlan first: explore as needed, then give the plan as your final answer. You will carry it out next.`, '--permission-mode', 'plan', ...common]);
+    const d1 = lastJson(r1.so);
+    const r2 = d1.session_id ? await execClaude(['-p', 'The plan is approved. Carry it out now.', '--resume', d1.session_id, '--permission-mode', 'acceptEdits', ...common]) : { code: 1, so: '', se: 'planning run returned no session', killed: false };
+    const d2 = lastJson(r2.so);
+    opusplanRun = { out: { code: r2.code, so: r2.so, se: (r1.se || '') + (r2.se || ''), killed: r1.killed || r2.killed }, wall: Date.now() - t0p,
+      cc: { total_cost_usd: (d1.total_cost_usd || 0) + (d2.total_cost_usd || 0), num_turns: (d1.num_turns || 0) + (d2.num_turns || 0), is_error: !!(d1.is_error || d2.is_error || !d2.session_id),
+        usage: d2.usage, modelUsage: { plan: d1.modelUsage, build: d2.modelUsage }, subtype: d2.subtype, planUsd: d1.total_cost_usd ?? null } };
+  } else if (arm.endsWith('cascade')) {
     // ctx-holder run: each tier in a throwaway worktree, judged by the check, then applied here
     Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_CLAUDE_BIN: CLAUDE });
     cmd = process.execPath;
     args = [join(ROOT, 'src', 'cli.mjs'), 'run', CHECK_PROMPT(t), '--verify', checkCmd(t), '--tiers', model, '--no-adaptive',
-      '--budget-per-tier', String(RUN_USD), '--', ...perms];
+      '--budget-per-tier', String(RUN_USD), ...(arm === 'plan-cascade' ? ['--plan', 'opus'] : []), '--', ...perms];
   } else {
     cmd = CLAUDE;
     args = ['-p', CHECK_ARMS.has(arm) ? CHECK_PROMPT(t) : PROMPT(t), '--model', model, '--output-format', 'json', '--max-budget-usd', String(RUN_USD),
-      ...(has('--bypass') ? [] : ['--permission-mode', 'acceptEdits']), ...perms,
-      ...(arm === 'ctx' || arm === 'auto' ? ['--plugin-dir', ROOT] : [])];
+      ...(has('--bypass') ? [] : ['--permission-mode', 'acceptEdits']), ...perms, ...plugin];
   }
   const t0 = Date.now();
-  const out = await new Promise((res) => {
+  const out = opusplanRun ? opusplanRun.out : await new Promise((res) => {
     const p = spawn(cmd, args, { cwd: repo, env });
     let so = '', se = '', killed = false;
     p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', (c) => (se += c));
     const timer = setTimeout(() => { killed = true; p.kill('SIGKILL'); }, TIMEOUT);
     p.on('close', (code) => { clearTimeout(timer); res({ code, so, se, killed }); });
   });
-  const wall = Date.now() - t0;
+  const wall = opusplanRun ? opusplanRun.wall : Date.now() - t0;
   let cc = {};
-  if (arm === 'cascade') { // "Done on sonnet for $0.123 over 2 attempt(s)." or "No tier passed. Spent $0.456 ..."
+  if (opusplanRun) cc = opusplanRun.cc;
+  else if (arm.endsWith('cascade')) { // "Done on sonnet for $0.123 over 2 attempt(s)." or "No tier passed. Spent $0.456 ..."
     const m = out.so.match(/(?:for|Spent) \$([\d.]+) over (\d+) attempt/);
     cc = { total_cost_usd: m ? Number(m[1]) : null, num_turns: null, attempts: m ? Number(m[2]) : null, winner: (out.so.match(/Done on (\S+)/) || [])[1] || null, is_error: !m };
   } else { try { cc = JSON.parse(out.so.trim().split('\n').pop()); } catch { /* killed or crashed */ } }
@@ -204,7 +232,7 @@ async function runOne(t, arm, rep) {
   const f2pPass = t.f2p.filter((id) => ev.res.get(id) === 'pass').length;
   const p2pPass = t.p2p.filter((id) => ev.res.get(id) === 'pass').length;
   const row = {
-    task: t.id, arm, rep, model: MODEL, armModel: model, prompt: PROMPT_KIND, mock: MOCK, cascade: arm === 'cascade' ? { winner: cc.winner, attempts: cc.attempts } : undefined, at: new Date().toISOString(), cli: CLI_VERSION,
+    task: t.id, arm, rep, model: MODEL, armModel: model, prompt: PROMPT_KIND, mock: MOCK, cascade: arm.endsWith('cascade') ? { winner: cc.winner, attempts: cc.attempts } : undefined, planUsd: cc.planUsd ?? undefined, at: new Date().toISOString(), cli: CLI_VERSION,
     ctxHolder: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version,
     solved: f2pPass === t.f2p.length && p2pPass === t.p2p.length, f2pPass, f2pTotal: t.f2p.length, p2pPass, p2pTotal: t.p2p.length,
     usd: cc.total_cost_usd ?? tr?.usd ?? null, transcriptUsd: tr?.usd ?? null, usage: cc.usage || null, modelUsage: cc.modelUsage || null,
@@ -214,6 +242,8 @@ async function runOne(t, arm, rep) {
     // plumbing checks (stand-in API only): did the model get offered the plugin's tool
     // (listed directly or as a deferred tool) and the session-start sentence?
     mockOfferedContextFor: mock ? /ctx-holder_ctx-holder__context_for/.test(JSON.stringify(mock.mainRequests().map((r) => r.body))) : undefined,
+    mockCtxWhere: mock && process.env.AB_DEBUG ? (() => { const j = JSON.stringify(mock.mainRequests().map((r) => r.body)); const i = j.indexOf('ctx-holder_ctx-holder__context_for'); return i < 0 ? null : j.slice(Math.max(0, i - 300), i + 60); })() : undefined,
+    mockModels: mock ? [...new Set(mock.mainRequests().map((r) => r.body.model))] : undefined,
     mockSawAutoContext: mock ? /code-context source/.test(JSON.stringify(mock.mainRequests().map((r) => r.body.messages))) : undefined,
     mockSawSessionLine: mock ? /call the `context_for` tool/.test(JSON.stringify(mock.mainRequests().map((r) => [r.body.system, r.body.messages]))) : undefined,
   };
@@ -304,7 +334,8 @@ function report() {
     const base = mean(per.map((p) => p.baseUsd));
     return { arm: A, baseline: B, tasks: per.length, costDiffUsd: { mean: mean(dUsd), ci95: ci(dUsd), pctOfBaseline: base ? (100 * mean(dUsd)) / base : null }, successDiff: { mean: mean(dSol), ci95: ci(dSol) }, perTask: per };
   };
-  const paired = [['ctx', 'plain'], ['auto', 'plain'], ['auto', 'ctx'], ['cascade', 'opus-check']].map(([a, b]) => pair(a, b)).filter(Boolean);
+  const paired = [['ctx', 'plain'], ['auto', 'plain'], ['auto', 'ctx'], ['cascade', 'opus-check'], ['plan-cascade', 'opus-check'], ['plan-cascade', 'cascade'],
+    ['opusplan', 'plain'], ['opusplan-ctx', 'opusplan']].map(([a, b]) => pair(a, b)).filter(Boolean);
   const res = { model: rows[0].model, generated: new Date().toISOString(), arms: summary, paired };
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, MOCK ? 'report-mock.json' : 'report.json'), JSON.stringify(res, null, 1) + '\n');

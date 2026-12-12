@@ -31,11 +31,14 @@ function run(repo) {
     const evTotal = [...ev.values()].reduce((a, s) => a + s.size, 0);
     let hit = 0;
     for (const [p, ids] of ev) { const b = res.blocks.find((x) => x.path === p); if (!b) continue; const have = rawIdentifiers(b.text); for (const id of ids) if (have.has(id)) hit++; }
+    // planning map: signatures only, same cap and stopping rule
+    const map = idx.pack(query, ranking, CAP, { prune: PRUNE, minDensity: STOP_DENSITY, alpha: 1 });
     const s = ranking.slice(0, 3).map(([, v]) => v);
     rows.push({
       hash: c.hash, terms: codeTerms(query).length, tokens: res.tokens,
       precision: goldTok / total, anyGold: goldTok > 0, er: evTotal ? hit / evTotal : null, fr: gold.filter((x) => res.files.includes(x)).length / gold.length,
-      top1Gold: g.has(ranking[0]?.[0]), ratio12: s[1] ? s[0] / s[1] : 9, ratio13: s[2] ? s[0] / s[2] : 9, s1: s[0] || 0,
+      top1Gold: g.has(ranking[0]?.[0]),
+      map: { tokens: map.tokens, files: map.files.length, fr: gold.filter((x) => map.files.includes(x)).length / gold.length, filePrecision: map.files.length ? map.files.filter((x) => g.has(x)).length / map.files.length : 0 }, ratio12: s[1] ? s[0] / s[1] : 9, ratio13: s[2] ? s[0] / s[2] : 9, s1: s[0] || 0,
     });
   });
   writeFileSync(join(OUT, `auto-${repo}.json`), JSON.stringify(rows));
@@ -69,6 +72,12 @@ function report() {
       skippedPrecision: +mean(skip.map((r) => r.precision)).toFixed(3),
     },
   };
+  const withMap = all.filter((r) => r.map);
+  summary.planMap = withMap.length ? {
+    tokens: Math.round(mean(withMap.map((r) => r.map.tokens))), files: +mean(withMap.map((r) => r.map.files)).toFixed(1),
+    fileRecall: +mean(withMap.map((r) => r.map.fr)).toFixed(3), anyGoldFile: +mean(withMap.map((r) => +(r.map.fr > 0))).toFixed(3),
+    codePackFileRecall: +mean(withMap.map((r) => r.fr)).toFixed(3),
+  } : null;
   writeFileSync(join(OUT, 'auto.json'), JSON.stringify(summary, null, 1) + '\n');
   console.log(JSON.stringify(summary, null, 1));
 }

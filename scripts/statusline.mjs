@@ -45,4 +45,28 @@ try {
 } catch {
   out.push('ctx-holder ready');
 }
+// opusplan: plan mode runs on Opus, and users report it moving to Sonnet once the context passes
+// 200k tokens (anthropics/claude-code#65512). Warn from 160k while Opus is answering, if this
+// session looks like opusplan (configured so, or both Opus and Sonnet answered in it).
+try {
+  const tp = input.transcript_path;
+  if (tp && existsSync(tp) && /opus/i.test(input.model?.id || '')) {
+    const { openSync, readSync, fstatSync, closeSync } = await import('node:fs');
+    const fd = openSync(tp, 'r'); const size = fstatSync(fd).size; const n = Math.min(size, 512 * 1024);
+    const buf = Buffer.alloc(n); readSync(fd, buf, 0, n, size - n); closeSync(fd);
+    const lines = buf.toString('utf8').split('\n');
+    let prompt = 0, sawSonnet = false;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"usage"')) continue;
+      try {
+        const m = JSON.parse(lines[i]).message;
+        if (/sonnet/i.test(m?.model || '')) sawSonnet = true;
+        if (!prompt && m?.usage && /opus/i.test(m.model || '')) prompt = (m.usage.input_tokens || 0) + (m.usage.cache_creation_input_tokens || 0) + (m.usage.cache_read_input_tokens || 0);
+      } catch { /* partial line */ }
+    }
+    let configured = process.env.ANTHROPIC_MODEL || '';
+    if (!configured) { try { configured = JSON.parse((await import('node:fs')).readFileSync(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json'), 'utf8')).model || ''; } catch {} }
+    if (prompt >= 160_000 && (sawSonnet || /opusplan/i.test(configured))) out.push(`⚠ ${fmtTok(prompt)} context: opusplan may leave Opus past 200k (/compact to stay)`);
+  }
+} catch { /* never break the status line */ }
 process.stdout.write(out.join(' │ ') + '\n');

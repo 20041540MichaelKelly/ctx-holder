@@ -123,5 +123,13 @@
   "evidenceRecall": 0.087,
   "anyGold": 0.13,
   "skippedPrecision": 0.3
+ },
+ "planMap": {
+  "tokens": 1203,
+  "files": 7.9,
+  "fileRecall": 0.588,
+  "anyGoldFile": 0.65,
+  "codePackFileRecall": 0.511,
+  "codePackFiles": null
  }
 }

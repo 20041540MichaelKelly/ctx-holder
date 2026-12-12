@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0 (2026-12-12)
+
+For `opusplan` (Opus in plan mode, Sonnet once the plan is approved):
+
+- **Read guard counts the switch.** Approving a plan moves the conversation to Sonnet, whose cache starts empty, so everything in context is written again. When you read a big file while planning on Opus, the guard's cost model now includes that rewrite, so it outlines more readily.
+- **Planning hint.** The first planning prompt of a session gets a one-line pointer to `context_for` (`CTX_HOLDER_PLAN_HINT=0` off).
+- **Planning map, opt-in.** `CTX_HOLDER_AUTO_CONTEXT=plan` adds a signatures-only map of the likely files in plan mode: ~1,200 tokens, 8 files, 59% of the files the change needed on the benchmark.
+- **Approved plans saved** as project memories (new memory kind `plan`, newest five kept). New sessions get a one-line pointer to the latest; `recall` returns it. `CTX_HOLDER_SAVE_PLANS=0` off.
+- **`ctx-holder cost`** splits spend into planning and the rest, counts model switches and their cache-rewrite cost, and adds an all-Opus comparison (single-model what-ifs count the rewrite as cache reads).
+- **Status line** warns from 160k tokens when Opus is answering in what looks like an opusplan session (users report plan mode moving to Sonnet past 200k).
+- **`run --plan opus`**: one read-only Opus plan, then the cascade (Haiku, Sonnet, Opus) carries it out against your check; plan cost included in the total.
+- **A/B harness:** `opusplan`, `opusplan-ctx` (plan run, then a resumed build run) and `plan-cascade` arms, all checked against the stand-in API. Plugin tool names are now only allowed in arms that have the plugin: in plan mode Claude Code shows the allow rules to the model, which leaked the name into other arms' prompts.
+
 ## 0.11.1 (2026-12-08)
 
 Fixes for "it doesn't look like it's working":

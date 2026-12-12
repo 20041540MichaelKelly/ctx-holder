@@ -27,8 +27,9 @@ const chars = (c) => typeof c === 'string' ? c.length : Array.isArray(c) ? c.red
  */
 export function parseTranscript(file) {
   const calls = [], tools = [], seen = new Set(), toolName = new Map(), typed = new Set();
-  let ccCost = null, credential = null, provider = null;
+  let ccCost = null, credential = null, provider = null, mode = null;
   for (const rec of readJsonl(file)) {
+    if (typeof rec.permissionMode === 'string') mode = rec.permissionMode; // user messages carry the mode they were sent in
     // Claude Code's own running total for the session, and how it was billed
     if (rec.type === 'cost-state' && typeof rec.totalCostUSD === 'number') { ccCost = rec.totalCostUSD; continue; }
     if (rec.type === 'api-request-route') { credential = rec.credential ?? credential; provider = rec.provider ?? provider; continue; }
@@ -39,7 +40,7 @@ export function parseTranscript(file) {
       if (seen.has(id)) continue;
       seen.add(id);
       if (m.model === '<synthetic>') continue;
-      calls.push({ id, model: m.model, usage: m.usage, ts: rec.timestamp });
+      calls.push({ id, model: m.model, usage: m.usage, ts: rec.timestamp, mode });
     } else if (rec.type === 'user' && Array.isArray(m?.content)) {
       for (const b of m.content) if (b.type === 'tool_result') {
         const n = chars(b.content);
@@ -100,13 +101,17 @@ const add = (a, b) => { for (const k of ['total', 'input', 'output', 'write', 'r
  * Cost report for one session.
  * whatIf: model names to reprice every call at (same tokens, different prices).
  */
-export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) {
+export function analyzeSession(mainFile, { whatIf = ['opus', 'sonnet', 'haiku'] } = {}) {
   const actual = {}, byModel = {}, repriced = Object.fromEntries(whatIf.map((m) => [m, {}]));
   let calls = 0, unknown = 0, subCost = 0, firstWrite = 0, ccCost = null, credential = null, provider = null;
+  // Model switches in the main conversation (opusplan moves from Opus to Sonnet when a plan is
+  // approved): the new model's cache starts empty, so the conversation so far is written again.
+  const switches = { n: 0, tokens: 0, usd: 0 }, phases = { plan: {}, other: {} };
   const drivers = new Map(); // tool -> {tokens, usd}
   for (const { file, sub } of sessionFiles(mainFile)) {
     const { calls: cs, tools, ccCost: cc, credential: cr, provider: pv } = parseTranscript(file);
     if (!sub) { ccCost = cc; credential = cr; provider = pv; }
+    const ctxOf = (u) => (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
     cs.forEach((c, i) => {
       const k = callCost(c.model, c.usage);
       if (!k) { unknown++; return; }
@@ -115,7 +120,17 @@ export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) 
       add(byModel[priceKey(c.model)] ??= {}, k);
       if (sub) subCost += k.total;
       if (!sub && i === 0) firstWrite = k.write;
-      for (const m of whatIf) add(repriced[m], callCost(m, c.usage));
+      if (!sub) add(phases[c.mode === 'plan' ? 'plan' : 'other'], k);
+      // At a switch, the part of this call's cache write that is the old conversation would have
+      // been a cache read on one model: count it as a read in the single-model what-ifs.
+      let u = c.usage;
+      if (!sub && i > 0 && priceKey(cs[i - 1].model) !== priceKey(c.model)) {
+        const rewrite = Math.min(c.usage.cache_creation_input_tokens || 0, ctxOf(cs[i - 1].usage));
+        const w = callCost(c.model, { cache_creation_input_tokens: rewrite }), r = callCost(c.model, { cache_read_input_tokens: rewrite });
+        switches.n++; switches.tokens += rewrite; if (w && r) switches.usd += w.total - r.total;
+        u = { ...c.usage, cache_creation_input_tokens: (c.usage.cache_creation_input_tokens || 0) - rewrite, cache_read_input_tokens: (c.usage.cache_read_input_tokens || 0) + rewrite };
+      }
+      for (const m of whatIf) add(repriced[m], callCost(m, u));
     });
     // A tool result is written to the cache once, then re-read by every later call until the
     // context is compacted (seen as the cached prefix shrinking by half or more).
@@ -139,7 +154,7 @@ export function analyzeSession(mainFile, { whatIf = ['sonnet', 'haiku'] } = {}) 
   }
   return {
     session: basename(mainFile, '.jsonl'), file: mainFile, calls, unknownCalls: unknown,
-    actual, byModel, repriced, subagentUsd: subCost, firstCallWriteUsd: firstWrite, claudeCodeUsd: ccCost, credential, provider,
+    actual, byModel, repriced, subagentUsd: subCost, firstCallWriteUsd: firstWrite, claudeCodeUsd: ccCost, credential, provider, switches, phases,
     toolDrivers: [...drivers.values()].sort((a, b) => b.usd - a.usd),
   };
 }
@@ -164,13 +179,15 @@ export function listSessions({ project = null, sinceMs = 0, limit = Infinity } =
 /** Sum several session reports. */
 export function combine(reports) {
   const t = { sessions: reports.length, calls: 0, actual: {}, byModel: {}, repriced: {}, subagentUsd: 0, firstCallWriteUsd: 0, toolDrivers: new Map(),
-    claudeCodeUsd: 0, claudeCodeSessions: 0, ourUsdForThose: 0, credentials: {} };
+    claudeCodeUsd: 0, claudeCodeSessions: 0, ourUsdForThose: 0, credentials: {}, switches: { n: 0, tokens: 0, usd: 0, sessions: 0 }, phases: { plan: {}, other: {} } };
   for (const r of reports) {
     if (r.claudeCodeUsd != null) { t.claudeCodeUsd += r.claudeCodeUsd; t.claudeCodeSessions++; t.ourUsdForThose += r.actual.total || 0; }
     if (r.credential) t.credentials[r.credential] = (t.credentials[r.credential] || 0) + 1;
     t.calls += r.calls; add(t.actual, r.actual); t.subagentUsd += r.subagentUsd; t.firstCallWriteUsd += r.firstCallWriteUsd;
     for (const [m, v] of Object.entries(r.byModel)) add(t.byModel[m] ??= {}, v);
     for (const [m, v] of Object.entries(r.repriced)) add(t.repriced[m] ??= {}, v);
+    if (r.switches?.n) { t.switches.n += r.switches.n; t.switches.tokens += r.switches.tokens; t.switches.usd += r.switches.usd; t.switches.sessions++; }
+    if (r.phases) { add(t.phases.plan, r.phases.plan); add(t.phases.other, r.phases.other); }
     for (const d of r.toolDrivers) { const x = t.toolDrivers.get(d.tool) || { tool: d.tool, results: 0, tokens: 0, usd: 0 }; x.results += d.results; x.tokens += d.tokens; x.usd += d.usd; t.toolDrivers.set(d.tool, x); }
   }
   t.toolDrivers = [...t.toolDrivers.values()].sort((a, b) => b.usd - a.usd);
@@ -200,8 +217,21 @@ export function formatReport(t, { title = 'Claude Code spend' } = {}) {
   if (t.firstCallWriteUsd) lines.push(`  fixed start-up prefix (first call of each session): ${$(t.firstCallWriteUsd)} (${pct(t.firstCallWriteUsd, A)})`);
   lines.push('', 'By model:');
   for (const [m, v] of Object.entries(t.byModel).sort((a, b) => b[1].total - a[1].total)) lines.push(`  ${m.padEnd(11)} ${$(v.total).padStart(8)}  ${pct(v.total, A)}`);
+  if (t.phases.plan.total) {
+    lines.push('', 'Plan mode and the rest (opusplan plans on Opus and builds on Sonnet):');
+    lines.push(`  planning   ${$(t.phases.plan.total).padStart(8)}  ${pct(t.phases.plan.total, A)}`);
+    lines.push(`  the rest   ${$(t.phases.other.total || 0).padStart(8)}  ${pct(t.phases.other.total || 0, A)}`);
+  }
+  if (t.switches.n) {
+    lines.push('', `Model switches: ${t.switches.n} in ${t.switches.sessions} session(s), e.g. Opus to Sonnet when a plan is approved. Each one writes the conversation so far ` +
+      `into the new model's empty cache: ~${Math.round(t.switches.tokens / 1000)}k tokens, ${$(t.switches.usd)} more than staying on one model (${pct(t.switches.usd, A)} of spend). ` +
+      'Smaller context at the switch (/compact before approving a long plan, or ctx-holder\'s outlines) makes this cheaper.');
+  }
   lines.push('', 'Same tokens at other prices (an upper bound on savings: cheaper models may take more turns):');
-  for (const [m, v] of Object.entries(t.repriced)) lines.push(`  all on ${m.padEnd(7)} ${$(v.total).padStart(8)}  (${pct(v.total, A)} of actual)`);
+  for (const [m, v] of Object.entries(t.repriced)) {
+    if (Math.abs(v.total - A) < 0.005 * A) continue; // that is what was used
+    lines.push(`  all on ${m.padEnd(7)} ${$(v.total).padStart(8)}  (${pct(v.total, A)} of actual)`);
+  }
   if (t.toolDrivers.length) {
     lines.push('', 'Tool results by what they cost (written once, then re-read every later turn):');
     for (const d of t.toolDrivers.slice(0, 6)) lines.push(`  ${d.tool.padEnd(14)} ${$(d.usd).padStart(8)}  ${pct(d.usd, A).padStart(4)}  ${d.results} results, ~${Math.round(d.tokens / 1000)}k tokens`);

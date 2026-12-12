@@ -83,7 +83,7 @@ export function chooseStart(tiers, history, { minRuns = 10, optimism = 1 } = {})
 export function runCascade(opts) {
   const { task, verify, cwd = process.cwd(), claudeBin = process.env.CTX_HOLDER_CLAUDE_BIN || 'claude',
     budgetPerTier = null, extraArgs = [], carry = true, timeoutMs = 30 * 60_000, log = () => {}, dryRun = false,
-    allowPassingCheck = false, allowTestEdits = false, history = null } = opts;
+    allowPassingCheck = false, allowTestEdits = false, history = null, plan = null } = opts;
   let tiers = parseTiers(opts.tiers);
   if (!task) throw new Error('no task given');
   if (!verify) throw new Error('--verify is required: the check that decides whether a cheaper model succeeded');
@@ -124,11 +124,28 @@ export function runCascade(opts) {
     }
   }
 
+  // --plan <model>: one read-only planning run first (opusplan's split, with a check behind it):
+  // the strong model writes the plan once, cheaper tiers carry it out, escalating on failure.
+  let planned = '', planUsd = 0;
+  if (plan) {
+    withScratch((wt) => {
+      log(`→ planning with ${plan} (read-only)…`);
+      const args = ['-p', `${task}\n\nDo not change any files. Explore the code as needed, then give a step-by-step implementation plan ` +
+        '(which files and functions, what to change, in what order, and how to check it) as your final answer.',
+      '--output-format', 'json', '--model', plan, '--permission-mode', 'plan', ...extraArgs];
+      if (budgetPerTier) args.push('--max-budget-usd', String(budgetPerTier));
+      const r = spawnSync(claudeBin, args, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
+      let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
+      planUsd = Number(data.total_cost_usd) || 0;
+      if (typeof data.result === 'string' && data.result.trim()) planned = `\n\nA plan written for this task by ${plan} (follow it unless the code shows it is wrong):\n${data.result.trim()}`;
+      log(`  plan: $${planUsd.toFixed(3)}${planned ? '' : ', no plan came back; carrying on without one'}`);
+    });
+  }
   const attempts = [];
   let note = '';
   for (const tier of tiers) {
     const out = withScratch((wt, baseTree) => {
-      const args = ['-p', task + note, '--output-format', 'json', '--model', tier.model, '--permission-mode', 'acceptEdits', ...extraArgs];
+      const args = ['-p', task + planned + note, '--output-format', 'json', '--model', tier.model, '--permission-mode', 'acceptEdits', ...extraArgs];
       if (tier.advisor) args.push('--advisor', tier.advisor);
       if (budgetPerTier) args.push('--max-budget-usd', String(budgetPerTier));
       log(`→ ${tier.label}: working in a scratch copy…`);
@@ -163,7 +180,7 @@ export function runCascade(opts) {
       rmSync(pf, { force: true });
       return { applied, files: changed.map(([, p]) => p) };
     });
-    if (out) return { ok: true, winner: tier.label, attempts, totalUsd: attempts.reduce((s, x) => s + x.costUsd, 0), applied: out.applied, files: out.files, skipped };
+    if (out) return { ok: true, winner: tier.label, attempts, planUsd, totalUsd: planUsd + attempts.reduce((s, x) => s + x.costUsd, 0), applied: out.applied, files: out.files, skipped };
   }
-  return { ok: false, winner: null, attempts, totalUsd: attempts.reduce((s, x) => s + x.costUsd, 0), applied: false, skipped };
+  return { ok: false, winner: null, attempts, planUsd, totalUsd: planUsd + attempts.reduce((s, x) => s + x.costUsd, 0), applied: false, skipped };
 }

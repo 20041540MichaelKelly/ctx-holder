@@ -99,6 +99,16 @@ const ra = new FrugalContext(dir, { cacheDir }).contextFor('session token refres
   const first = prompt('session token refresh fails after expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' });
   assert.match(first, /<code-context[\s\S]*refreshSession/);
   assert.doesNotMatch(prompt('refreshSession still fails after token expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' }), /code-context/, 'same task: not repeated');
+  // planning: a one-time pointer to context_for, and with CTX_HOLDER_AUTO_CONTEXT=plan a signatures-only map
+  const plan = (sid, p, extra) => execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
+    { input: JSON.stringify({ session_id: sid, cwd: dir, prompt: p, permission_mode: 'plan' }), env: hookEnv(extra) }).toString();
+  assert.match(plan('PL1', 'plan a fix for session token refresh', {}), /call the context_for tool/);
+  assert.doesNotMatch(plan('PL1', 'plan the token refresh fix in more detail', {}), /call the context_for tool/, 'once per session');
+  assert.doesNotMatch(prompt('session token refresh fails after expiry', {}), /call the context_for tool/, 'not outside plan mode');
+  const map = plan('PL2', 'plan a fix for session token refresh after expiry', { CTX_HOLDER_AUTO_CONTEXT: 'plan' });
+  assert.match(map, /<code-context source="ctx-holder" note="map of likely files, signatures only">/);
+  assert.match(map, /refreshSession/);
+  assert.doesNotMatch(prompt('session token refresh fails after expiry', { CTX_HOLDER_AUTO_CONTEXT: 'plan' }), /code-context/, 'plan maps only in plan mode');
 }
 assert.ok(ra.tokens < 8000 && ra.text.includes('refreshSession') && !/budget \d/.test(ra.text.split('\n')[0]), ra.text.split('\n')[0]);
 
