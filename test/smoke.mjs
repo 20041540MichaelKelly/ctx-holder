@@ -1,7 +1,7 @@
 // End-to-end smoke test: speaks MCP to the server over stdio and runs the hooks.
 // Usage: node --no-warnings test/smoke.mjs
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,36 @@ assert.match(ss.stdout, /migrations/);
 // the user sees that it is on (systemMessage: shown to the user, never sent to Claude)
 assert.match(JSON.parse(ss.stdout).systemMessage, /^ctx-holder \d+\.\d+\.\d+ is on · .* \/ctx-holder:status/);
 assert.equal(JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' }).stdout).systemMessage, undefined, 'only on a fresh start');
+// how to get the most from it: three tips, unused features first; CTX_HOLDER_TIPS=0 hides them
+{
+  const msg = JSON.parse(ss.stdout).systemMessage;
+  assert.match(msg, /\nTo get the most from it:\n(  • .+\n){3}  \(all tips: \/ctx-holder:tips/);
+  assert.match(msg, /use context_for to find the code/, 'context_for not used yet here, so it is suggested');
+  assert.doesNotMatch(JSON.parse(hook('session-start.mjs', { cwd: proj }, { CTX_HOLDER_TIPS: '0' }).stdout).systemMessage, /To get the most/);
+  const { pickTips } = await import('../src/tips.mjs');
+  const used = { kinds: new Set(['context']), model: 'opusplan', statusline: true, cascade: true };
+  assert.notDeepEqual(pickTips(used, 1).map((t) => t.id), pickTips(used, 2).map((t) => t.id), 'the rest rotate between sessions');
+}
+// long command output: shortened with the full text kept; the same output again is not resent
+{
+  const big = Array.from({ length: 1500 }, (_, i) => `tests/test_${i}.py::test_x PASSED`).join('\n') + '\nFAILED tests/test_bad.py::test_y - boom\n=== 1 failed, 1500 passed in 1.0s ===';
+  const ev = { session_id: 'OG1', cwd: proj, tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: big, stderr: '', interrupted: false, isImage: false, noOutputExpected: false } };
+  const outDir = join(proj, 'outs');
+  const r1 = JSON.parse(hook('output-guard.mjs', ev, { CTX_HOLDER_OUTPUT_DIR: outDir }).stdout);
+  const t1 = r1.hookSpecificOutput.updatedToolOutput.stdout;
+  assert.match(t1, /FAILED tests\/test_bad\.py::test_y/); assert.match(t1, /1 failed, 1500 passed/);
+  const saved = t1.match(/Full output: (\S+\.txt)/)[1];
+  assert.equal(readFileSync(saved, 'utf8'), big, 'the full output is kept');
+  assert.match(r1.systemMessage, /`npm test` output shortened/);
+  const r2 = JSON.parse(hook('output-guard.mjs', ev, { CTX_HOLDER_OUTPUT_DIR: outDir }).stdout);
+  assert.match(r2.hookSpecificOutput.updatedToolOutput.stdout, /same output as the last time this exact command ran/);
+  // too long for Claude Code to show: it saved the output itself; the guard puts the digest first
+  const pf = join(proj, 'persisted.txt'); writeFileSync(pf, big + '\n'.repeat(1) + 'x'.repeat(10));
+  const r3 = JSON.parse(hook('output-guard.mjs', { ...ev, session_id: 'OG2', tool_response: { ...ev.tool_response, stdout: big.slice(0, 30000), persistedOutputPath: pf, persistedOutputSize: 99999 } }, { CTX_HOLDER_OUTPUT_DIR: outDir }).stdout);
+  const t3 = r3.hookSpecificOutput.updatedToolOutput;
+  assert.match(t3.stdout, /^\d+ lines; the summary and failures first:\n=== 1 failed, 1500 passed/); assert.equal(t3.persistedOutputPath, pf);
+  assert.equal(hook('output-guard.mjs', ev, { CTX_HOLDER_OUTPUT_GUARD: '0' }).stdout, '', 'off switch');
+}
 // Node 22.5-22.12 re-run themselves with --experimental-sqlite; the same path, forced here, must pass stdin/stdout through
 {
   const { nodeTooOld, sqliteFlagNeeded } = await import('../src/sqlite.mjs');

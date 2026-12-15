@@ -50,9 +50,14 @@ safeMain(async () => {
     const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
     tip = `ctx-holder ${version} is on` + (week.saved > 0
       ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days`
-      : ' · nothing saved in this project yet: it outlines files over ~6,000 tokens, skips unchanged re-reads and answers context_for') +
-      ' · /ctx-holder:status checks it';
-    if (!s2.getKV('tip:statusline')) { s2.setKV('tip:statusline', '1'); tip += ' · /ctx-holder:statusline shows savings in your status bar'; }
+      : ' · nothing saved in this project yet') + ' · /ctx-holder:status checks it';
+    // How to get the most from it: three tips, things not yet used here first, the rest rotating
+    if (process.env.CTX_HOLDER_TIPS !== '0') {
+      const { usage, pickTips } = await import('../src/tips.mjs');
+      const n = Number(s2.getKV('tips:sessions') || 0) + 1;
+      s2.setKV('tips:sessions', String(n));
+      tip += '\nTo get the most from it:\n' + pickTips(usage(s2), n).map((t) => '  • ' + t.text).join('\n') + '\n  (all tips: /ctx-holder:tips · hide these: CTX_HOLDER_TIPS=0)';
+    }
   }
   s2.close();
   process.stdout.write(JSON.stringify({

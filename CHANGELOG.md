@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (2026-12-15)
+
+- **Tips at the start of every session.** Below the "is on" line, three tips for getting the most from ctx-holder, shown to you only and costing no tokens. Tips for features you haven't used in this project come first, and the rest rotate. `/ctx-holder:tips` lists them all, with the ones you already use ticked. `CTX_HOLDER_TIPS=0` hides them.
+- **Long command output is shortened** (new Bash hook). From 2,000 estimated tokens up to 30,000 characters, the size Claude Code shows whole, logs, searches and listings are shortened and the full text is kept in a file. On 39 real outputs this kept 44% of the tokens, and every failing test, summary line, matching file and directory survived. Over 30,000 characters Claude Code already shows only a 2KB preview of the start. ctx-holder fills it with the summary and failures, visible in 8 of 8 failing runs against 0 of 8 before. The same command with the same output twice in a session isn't resent. `CTX_HOLDER_OUTPUT_GUARD=0` turns it off, and `CTX_HOLDER_OUTPUT_TOKENS` sets the threshold.
+- `/ctx-holder:status` counts shortened and repeated command output.
+- Paper section 5.15, `bench/outputs.mjs`, new unit tests, and an end-to-end test of both output bands through the real Claude Code CLI.
+
 ## 0.13.0 (2026-12-12)
 
 - **Planning map on by default.** In plan mode, a new task's first prompt gets a signatures-only map of the likely files (about 1,200 tokens). Outside plan mode nothing changes. `CTX_HOLDER_AUTO_CONTEXT=0` turns it off; `1` also adds code packs to every new task, as before.

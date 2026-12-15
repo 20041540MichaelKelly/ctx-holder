@@ -46,6 +46,8 @@ const script = [
   { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'retry backoff delay too short' } }, // 6: default size: stops early
   { tool: 'Read', input: { file_path: join(api, 'src', 'routes.js') } },   // 7: Claude works in another repo
   { tool: 'mcp__plugin_ctx-holder_ctx-holder__context_for', input: { task: 'invoice total wrong when the tax rate applies', token_budget: 800 }, delayMs: 1500 },
+  { tool: 'Bash', input: { command: 'for i in $(seq 1 3000); do echo "tests/test_$i.py::test_case PASSED"; done; echo "FAILED tests/test_bad.py::test_it - AssertionError"; echo "=== 1 failed, 3000 passed in 2.1s ==="; exit 0', description: 'a long test log' } }, // 9
+  { tool: 'Bash', input: { command: `mkdir -p ${join(proj, 'gen')} && for i in $(seq 1 300); do echo "    return value_$i" > ${join(proj, 'gen')}/mod_$i.py; done && grep -rn return ${join(proj, 'gen')}`, description: 'a medium search' } }, // 10
   { text: 'All done.' },
 ];
 const mock = await startMock(script, { log: verbose ? (m) => console.error('[mock]', m) : undefined });
@@ -61,7 +63,7 @@ const env = {
 };
 const args = ['-p', 'the retry backoff delay is too short', '--plugin-dir', root, '--model', 'sonnet',
   '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions',
-  '--allowedTools', 'Read,Edit,mcp__plugin_ctx-holder_ctx-holder__context_for'];
+  '--allowedTools', 'Read,Edit,Bash,mcp__plugin_ctx-holder_ctx-holder__context_for'];
 const out = await new Promise((resolve) => {
   const p = spawn(claude, args, { cwd: proj, env });
   let so = '', se = '';
@@ -113,6 +115,16 @@ assert.match(results[5], /stopped where more code would add little/, 'with no bu
 assert.ok(!report.systemMessages.some((m) => /locked|error/i.test(m)), 'no hook errors');
 assert.match(results[7], /### \.\.\/api\/src\/invoice\.js/, 'context_for searched the other repo the session used: ' + results[7]?.slice(0, 300));
 assert.match(results[7], /searched 2 repos/);
+// 9: long command output reaches the model shortened, failures and summary intact, full text kept
+// (over 30,000 characters Claude Code keeps the output in a file and shows a 2KB preview: the
+// guard makes that preview the summary and the failure rather than the run's first lines)
+if (process.env.E2E_SHOW9) console.error('RESULT9>>>' + results[8] + '<<<');
+assert.match(results[8], /the summary and failures first/, 'long output: summary and failures first: ' + results[8]?.slice(0, 300));
+assert.match(results[8], /FAILED tests\/test_bad\.py::test_it/); assert.match(results[8], /1 failed, 3000 passed/);
+assert.ok(results[8].length < 3000, `${results[8].length} characters`);
+// 10: a mid-sized search (~17,000 characters) is shortened by the guard itself, full text kept
+assert.match(results[9], /^300 matching lines in 300 files:/, results[9]?.slice(0, 200)); assert.match(results[9], /\[ctx-holder: shortened from 300 lines .*Full output: \S+\.txt/);
+assert.ok(results[9].length < 9000, `${results[9].length} characters`);
 assert.ok(report.systemMessages.some((m) => /ctx-holder \d+\.\d+\.\d+ is on/.test(m)), 'the user sees that ctx-holder is on: ' + JSON.stringify(report.systemMessages));
 
 // The plugin's /ctx-holder:status command runs the health check and hands its output to the model

@@ -48,6 +48,7 @@ Memory (scoped to the current git repo):
 
 Setup:
   ctx-holder doctor        check Node, git and Claude Code
+  ctx-holder tips          how to get the most from ctx-holder
   ctx-holder install       register with Claude Code from this checkout (or use the plugin, see README)
   ctx-holder uninstall     remove the MCP server and hooks this checkout registered
 
@@ -167,6 +168,14 @@ async function main() {
     }
     case 'install': await import('../scripts/install.mjs'); return;
     case 'uninstall': await import('../scripts/uninstall.mjs'); return;
+    case 'tips': {
+      const { TIPS, usage } = await import('./tips.mjs');
+      const { Store } = await import('./store.mjs');
+      const st = new Store(); const u = usage(st); st.close();
+      console.log('Getting the most from ctx-holder (✓ = already in use here):');
+      for (const t of TIPS) console.log(`  ${t.unused && !t.unused(u) ? '✓' : '•'} ${t.text}`);
+      return;
+    }
     case 'doctor': {
       // Is ctx-holder installed, running and doing anything? Each check prints ok / FAIL (with the fix) / note.
       const { execFileSync, spawn } = await import('node:child_process');
@@ -240,7 +249,8 @@ async function main() {
         const st = new Store();
         const since = Date.now() - 7 * 864e5;
         const kinds = st.db.prepare('SELECT kind, COUNT(*) AS n, COALESCE(SUM(baseline - used), 0) AS saved FROM savings WHERE ts >= ? GROUP BY kind').all(since);
-        const label = { context: ['context_for answer', 'context_for answers'], skeleton: ['big file outlined', 'big files outlined'], reread: ['unchanged re-read skipped', 'unchanged re-reads skipped'] };
+        const label = { context: ['context_for answer', 'context_for answers'], skeleton: ['big file outlined', 'big files outlined'], reread: ['unchanged re-read skipped', 'unchanged re-reads skipped'],
+          output: ['long command output shortened', 'long command outputs shortened'], 'rerun-output': ['repeated command output skipped', 'repeated command outputs skipped'], auto: ['automatic context added', 'automatic contexts added'] };
         if (kinds.length) {
           const total = kinds.reduce((a, k) => a + Number(k.saved), 0);
           ok(`last 7 days, all projects: ${kinds.map((k) => `${k.n} ${(label[k.kind] || [k.kind, k.kind])[k.n === 1 ? 0 : 1]}`).join(', ')}; ~${fmtTok(total)} tokens saved`);

@@ -41,7 +41,7 @@ Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings t
 
 ### Is it working?
 
-Each new session starts with a line like `ctx-holder 0.11.1 is on · saved ~12k tokens in this project over 7 days`. It is shown to you and costs no tokens. For a full check, type **`/ctx-holder:status`** in Claude Code. It tests Node, the plugin, the MCP server and the index, and lists what ctx-holder did in the last week.
+Each new session starts with a line like `ctx-holder 0.14.0 is on · saved ~12k tokens in this project over 7 days`, followed by three tips for getting the most from it. Tips for features you haven't used in this project come first, and the rest rotate. It is shown to you and costs no tokens. `/ctx-holder:tips` lists every tip with the ones you already use ticked, and `CTX_HOLDER_TIPS=0` hides them. For a full check, type **`/ctx-holder:status`** in Claude Code. It tests Node, the plugin, the MCP server and the index, and lists what ctx-holder did in the last week.
 
 Most of the time ctx-holder is quiet, and that's normal. It only steps in:
 
@@ -75,7 +75,7 @@ Undo it with `node scripts/uninstall.mjs`. Use either the plugin or the manual i
 
 ## What it does
 
-Once installed, it works on its own. Three things happen:
+Once installed, it works on its own. Five things happen:
 
 **1. Big files arrive as outlines.** The first time Claude reads a large source file (about 6,000 tokens or more) in a session, it gets every line outside function bodies, plus the bodies that match your request. Each hidden body is one line saying which file lines it covers and how to read them. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
 
@@ -92,6 +92,8 @@ node /path/to/ctx-holder/src/cli.mjs context "login fails when the session token
 ```
 
 **4. It follows you across repos.** `context_for` also searches the other repos this session works in: any repo Claude reads, edits, searches or `cd`s into, and folders added with `--add-dir`, `/add-dir` or `permissions.additionalDirectories`. It learns them from Claude Code's own transcripts, so nothing extra runs on each tool call. Another repo only joins a search when its best matches beat this repo's, so unrelated repos don't eat your budget. With one other repo in play, tasks in this repo lost 1.3 points of Recall@5, and tasks in the other repo went from not found to 74%. See which repos are searched with `ctx-holder repos`.
+
+**5. Long command output is shortened.** Commands are half of what agents read: in PointFive's billed Claude Code runs, Bash output was 50% of all tool-output bytes. Claude Code shows command output whole up to 30,000 characters. Above 2,000 estimated tokens, ctx-holder shortens it first: test and build logs keep their start, end, every failure and error with context, and long runs of near-identical lines collapse; searches are grouped by file, with every matching file still named; listings are grouped by directory. The full text goes to a file Claude can open. On real pytest runs, searches and listings from five projects this kept 44% of the tokens. Every failing test, final summary, matching file and directory survived. Over 30,000 characters, Claude Code already saves the output to a file and shows Claude its first 2KB. That is usually the least useful part of a test run: it showed the failures in 0 of 8 failing runs. ctx-holder puts a digest with the summary and failures there instead, which showed them in 8 of 8. Running the same command with the same output twice in a session sends a short note the second time. `CTX_HOLDER_OUTPUT_GUARD=0` turns this off.
 
 Everything Claude is shown is verbatim source, so edits anchored on it still apply. An outline can cost an extra read later, and late in a long session on an expensive model that extra turn can cost more than the outline saved. So before outlining, the guard checks the conversation's current size and model in Claude Code's transcript and sends the full file when the outline wouldn't pay (the cost model is in the paper, section 6). Turn pieces off with `CTX_HOLDER_READ_GUARD=0`, `CTX_HOLDER_DEDUPE_READS=0`, `CTX_HOLDER_SKELETON_TOKENS=0` or `CTX_HOLDER_GUARD_COST_AWARE=0`.
 
@@ -256,6 +258,9 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_READ_GUARD` | on | `0` leaves the Read tool alone |
 | `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
 | `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
+| `CTX_HOLDER_OUTPUT_GUARD` | on | `0` leaves command output as Claude Code shows it |
+| `CTX_HOLDER_OUTPUT_TOKENS` | 2000 | Command output above this many estimated tokens is shortened |
+| `CTX_HOLDER_TIPS` | on | `0` hides the tips at the start of each session |
 | `CTX_HOLDER_GUARD_COST_AWARE` | on | `0` outlines big files however long the conversation already is |
 | `CTX_HOLDER_AUTO_CONTEXT` | `plan` | In plan mode, adds a signatures-only map of the likely files to a new task's first prompt. `1` also adds packed code outside plan mode (only ~30% of it was code the change needed on the benchmark); `0` turns both off |
 | `CTX_HOLDER_PLAN_HINT` | on | `0` drops the one-line `context_for` pointer in plan mode |
