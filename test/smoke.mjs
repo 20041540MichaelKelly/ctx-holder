@@ -71,16 +71,16 @@ const ss = hook('session-start.mjs', { cwd: proj, hook_event_name: 'SessionStart
 console.log('--- SessionStart output ---\n' + ss.stdout);
 assert.match(ss.stdout, /migrations/);
 // the user sees that it is on (systemMessage: shown to the user, never sent to Claude)
-assert.match(JSON.parse(ss.stdout).systemMessage, /^ctx-holder \d+\.\d+\.\d+ is on · .* \/ctx-holder:status/);
+assert.match(JSON.parse(ss.stdout).systemMessage, /^ctx-holder \d+\.\d+\.\d+ is on/);
 assert.equal(JSON.parse(hook('session-start.mjs', { cwd: proj, source: 'resume' }).stdout).systemMessage, undefined, 'only on a fresh start');
-// how to get the most from it: three tips, unused features first; CTX_HOLDER_TIPS=0 hides them
+// one tip, the most useful unused thing first; CTX_HOLDER_TIPS=0 hides it
 {
   const msg = JSON.parse(ss.stdout).systemMessage;
-  assert.match(msg, /\nTo get the most from it:\n(  • .+\n){3}  \(all tips: \/ctx-holder:tips/);
-  assert.match(msg, /use context_for to find the code/, 'context_for not used yet here, so it is suggested');
-  assert.doesNotMatch(JSON.parse(hook('session-start.mjs', { cwd: proj }, { CTX_HOLDER_TIPS: '0' }).stdout).systemMessage, /To get the most/);
+  assert.equal(msg.split('\n').length, 2, 'one line and one tip, no more');
+  assert.match(msg, /\n  Run \/ctx-holder:setup once/);
+  assert.equal(JSON.parse(hook('session-start.mjs', { cwd: proj }, { CTX_HOLDER_TIPS: '0' }).stdout).systemMessage.split('\n').length, 1);
   const { pickTips } = await import('../src/tips.mjs');
-  const used = { kinds: new Set(['context']), model: 'opusplan', statusline: true, cascade: true };
+  const used = { kinds: new Set(['context']), model: 'opusplan', statusline: true, cascade: true, explore: true };
   assert.notDeepEqual(pickTips(used, 1).map((t) => t.id), pickTips(used, 2).map((t) => t.id), 'the rest rotate between sessions');
 }
 // long command output: shortened with the full text kept; the same output again is not resent

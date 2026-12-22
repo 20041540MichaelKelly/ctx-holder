@@ -24,6 +24,9 @@ safeMain(async () => {
   try {
     const rel = relative(store.project, filePath);
     const relPath = rel && !rel.startsWith('..') ? rel : filePath;
+    // Was this one of the files the prompt hook pointed at? Counted once per set, for /ctx-holder:status.
+    const pk = 'pointers:' + input.session_id, hit = 'pointers-hit:' + input.session_id, pointed = store.getKV(pk);
+    if (pointed && store.getKV(hit) !== pointed && pointed.split('\n').includes(relPath)) { store.setKV(hit, pointed); store.bump('pointers-opened'); }
     const task = store.getKV('prompt:' + input.session_id) || '';
     const r = guardRead({ session: input.session_id, filePath, relPath, input: { ...ti, permissionMode: input.permission_mode }, text, task, store, getState: () => promptState(input.transcript_path) });
     if (!r) return;

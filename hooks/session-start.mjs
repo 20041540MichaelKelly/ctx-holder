@@ -11,11 +11,13 @@ if (maj < 22 || (maj === 22 && min < 5)) {
 const { readHookInput, openStore, envInt, safeMain } = await import('./_common.mjs');
 const { formatMemory } = await import('../src/store.mjs');
 const { copyStatusline } = await import('../scripts/statusline-setup.mjs');
+const { rememberRoot } = await import('../scripts/setup.mjs');
 const { readFileSync } = await import('node:fs');
 const { fmtTok } = await import('../src/savings.mjs');
 
 safeMain(async () => {
   const input = await readHookInput();
+  try { rememberRoot(); } catch { /* only the terminal command needs it */ }
   try { copyStatusline(); } catch { /* keeps ~/.ctx-holder/statusline.mjs current; optional */ }
   const store = openStore(input);
   // After compaction or /clear, earlier file reads are no longer in context.
@@ -48,15 +50,14 @@ safeMain(async () => {
   if (process.env.CTX_HOLDER_SAVINGS !== '0' && (input.source || 'startup') === 'startup') {
     const week = s2.savingsTotal({ since: Date.now() - 7 * 864e5 });
     const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-    tip = `ctx-holder ${version} is on` + (week.saved > 0
-      ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days`
-      : ' · nothing saved in this project yet') + ' · /ctx-holder:status checks it';
-    // How to get the most from it: three tips, things not yet used here first, the rest rotating
+    tip = `ctx-holder ${version} is on` + (week.saved > 0 ? ` · saved ~${fmtTok(week.saved)} tokens in this project over 7 days` : '');
+    // One tip at most: the first thing not used here yet, else one that changes each session.
     if (process.env.CTX_HOLDER_TIPS !== '0') {
       const { usage, pickTips } = await import('../src/tips.mjs');
       const n = Number(s2.getKV('tips:sessions') || 0) + 1;
       s2.setKV('tips:sessions', String(n));
-      tip += '\nTo get the most from it:\n' + pickTips(usage(s2), n).map((t) => '  • ' + t.text).join('\n') + '\n  (all tips: /ctx-holder:tips · hide these: CTX_HOLDER_TIPS=0)';
+      const t = pickTips(usage(s2), n, 1)[0];
+      if (t) tip += `\n  ${t.text}`;
     }
   }
   s2.close();

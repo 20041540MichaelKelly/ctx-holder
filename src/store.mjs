@@ -141,6 +141,16 @@ export class Store {
     this.db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')
       .run(k, String(v));
   }
+  /** Daily counters per project (kv "count:<name>:<project>:<day>"), for /ctx-holder:status. */
+  bump(name) {
+    const k = `count:${name}:${this.project}:${new Date().toISOString().slice(0, 10)}`;
+    this.setKV(k, Number(this.getKV(k) || 0) + 1);
+  }
+  counted(name, days = 7) {
+    const from = new Date(Date.now() - (days - 1) * 864e5).toISOString().slice(0, 10);
+    return this.db.prepare('SELECT k, v FROM kv WHERE k LIKE ?').all(`count:${name}:%`)
+      .filter((r) => r.k.slice(-10) >= from).reduce((s, r) => s + Number(r.v), 0);
+  }
 
   // ---------- memories ----------
 

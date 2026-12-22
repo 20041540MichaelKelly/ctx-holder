@@ -13,10 +13,13 @@
 //  2. A tier that changes nothing has not done the task.
 //  3. A tier that edits or deletes an existing test file fails (unless allowTestEdits): a
 //     cheap model must not make the check pass by changing the check. New tests are fine.
+// When the check already passes (most new features), a strong model can first write a failing test,
+// and the cascade then has something to aim at (testModel).
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { digest } from './outputguard.mjs';
 
 const git = (cwd, args, opts = {}) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'], ...opts });
 
@@ -44,9 +47,82 @@ function snapshot(root, head) {
 }
 
 function runCheck(cmd, cwd, timeoutMs) {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 26 });
+  // CI=1: test runners that would otherwise wait for changes (vitest, jest, react-scripts) run once
+  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 26, env: { CI: '1', ...process.env } });
   const out = ((r.stdout || '') + (r.stderr || '')).trimEnd();
-  return { pass: r.status === 0, status: r.status, tail: out.split('\n').slice(-40).join('\n') };
+  return { pass: r.status === 0, status: r.status, timedOut: r.error?.code === 'ETIMEDOUT', out, tail: out.split('\n').slice(-40).join('\n') };
+}
+
+/** The project's own test command, or null: package.json, go.mod, Cargo.toml, pytest, Maven/Gradle, make. */
+export function detectCheck(root) {
+  const has = (f) => existsSync(join(root, f));
+  const read = (f) => { try { return readFileSync(join(root, f), 'utf8'); } catch { return ''; } };
+  if (has('package.json')) {
+    let t = ''; try { t = JSON.parse(read('package.json')).scripts?.test || ''; } catch { /* not JSON */ }
+    if (t && !/no test specified/.test(t)) {
+      return has('pnpm-lock.yaml') ? 'pnpm test' : has('yarn.lock') ? 'yarn test' : has('bun.lockb') || has('bun.lock') ? 'bun run test' : 'npm test';
+    }
+  }
+  if (has('go.mod')) return 'go test ./...';
+  if (has('Cargo.toml')) return 'cargo test';
+  if (has('pytest.ini') || has('conftest.py') || has('tests/conftest.py') || /\[tool\.pytest/.test(read('pyproject.toml')) || /\[(tool:)?pytest\]/.test(read('setup.cfg') + read('tox.ini'))) return 'python -m pytest -q';
+  if (has('gradlew')) return './gradlew test';
+  if (has('pom.xml')) return 'mvn -q test';
+  if (/^test\s*:/m.test(read('Makefile'))) return 'make test';
+  return null;
+}
+
+// Installed dependencies are git-ignored, so a fresh worktree has none and every JavaScript or
+// virtualenv project's tests fail there whatever the model does. Copy them in.
+const DEP_DIRS = new Set(['node_modules', '.venv', 'venv', 'vendor', '.yarn']);
+const DEP_FILES = new Set(['.pnp.cjs', '.pnp.loader.mjs']);
+
+/** Git-ignored dependency folders and files of a repo, as paths relative to its root. */
+export function dependencyPaths(root) {
+  let list = '';
+  try { list = git(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']); } catch { return []; }
+  return list.split('\0').filter(Boolean).map((p) => p.replace(/\/$/, ''))
+    .filter((p) => { const b = p.split('/').pop(); return DEP_DIRS.has(b) || DEP_FILES.has(b); });
+}
+
+/**
+ * Copied, not linked: with a link, a package manager run in the scratch copy would change your real
+ * install, and workspace packages would resolve to your tree instead of the scratch copy. Uses the
+ * file system's copy-on-write where there is one (macOS, Btrfs, XFS), which takes no extra space.
+ */
+function copyInto(root, wt, paths) {
+  for (const p of paths) {
+    const from = join(root, p), to = join(wt, p);
+    if (!existsSync(from) || existsSync(to)) continue;
+    mkdirSync(dirname(to), { recursive: true });
+    const tries = process.platform === 'darwin' ? [['-Rc'], ['-R']] : process.platform === 'win32' ? [] : [['-a', '--reflink=auto'], ['-R']];
+    if (!tries.some((a) => { const ok = spawnSync('cp', [...a, from, to], { stdio: 'ignore' }).status === 0; if (!ok) rmSync(to, { recursive: true, force: true }); return ok; })) {
+      cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+    }
+  }
+}
+
+/** Let the model run your check itself (nothing else): only for one plain command, never a compound one. */
+const checkTool = (verify) => (/^[\w./@:=, -]+$/.test(verify) ? `Bash(${verify}),Bash(${verify} *)` : null);
+
+const clip = (s, n) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s);
+
+/**
+ * What the next attempt gets to know about a failed one, built without a model: what was changed,
+ * the failures wherever they were in the output, and the end of the output.
+ */
+export function handoff({ tier, verify, reason, patch = '', files = [], check = null }) {
+  const out = [`\n\n<previous-attempt model="${tier}">`, `A cheaper model already tried this and failed (${reason}).`];
+  if (files.length) out.push(`It changed: ${files.slice(0, 12).join(', ')}`);
+  if (patch) out.push('Its change (already undone):', clip(patch, 3000));
+  if (check) {
+    const d = digest('npm test', check.out, 2000); // read it as a test log, whatever the command
+    out.push(`Then \`${verify}\` failed:`, d);
+    const extra = check.out.split('\n').slice(-15).filter((l) => l.trim() && !d.includes(l.trim().slice(0, 200))).join('\n');
+    if (extra) out.push('Last lines:', clip(extra, 1500));
+  }
+  out.push("Don't repeat that approach unless you can say why it would now pass.", '</previous-attempt>');
+  return out.join('\n');
 }
 
 /**
@@ -75,88 +151,122 @@ export function chooseStart(tiers, history, { minRuns = 10, optimism = 1 } = {})
 }
 
 /**
- * opts: task, verify, tiers, cwd, claudeBin, budgetPerTier (USD), extraArgs, carry (pass the
- * failed check's output up), timeoutMs, log(fn), dryRun, allowPassingCheck, allowTestEdits,
- * history (past attempts for chooseStart; null = always start at the first tier)
- * Returns {ok, winner, attempts:[{tier, costUsd, turns, pass, reason}], totalUsd, applied, skipped, stopped?}
+ * opts: task, verify, tiers, cwd, claudeBin, budgetPerTier (USD), extraArgs, carry (hand a failed
+ * attempt's change and failures to the next one), timeoutMs, log(fn), dryRun, allowPassingCheck, allowTestEdits,
+ * history (past attempts for chooseStart; null = always start at the first tier),
+ * plan (model that writes a plan, or null), planWhen ('after-failure', the default: only once the
+ * first tier has failed; 'first': before anything else),
+ * testModel (when the check already passes: this model first writes a failing test for the task; null = stop instead)
+ * copy (extra git-ignored paths the check needs, e.g. .env.test)
+ * Returns {ok, winner, attempts:[{tier, costUsd, turns, pass, reason}], planUsd, testUsd, tests, totalUsd, applied, skipped, stopped?}
  */
 export function runCascade(opts) {
   const { task, verify, cwd = process.cwd(), claudeBin = process.env.CTX_HOLDER_CLAUDE_BIN || 'claude',
     budgetPerTier = null, extraArgs = [], carry = true, timeoutMs = 30 * 60_000, log = () => {}, dryRun = false,
-    allowPassingCheck = false, allowTestEdits = false, history = null, plan = null } = opts;
+    allowPassingCheck = false, allowTestEdits = false, history = null, plan = null, planWhen = 'after-failure', testModel = null, copy = [] } = opts;
   let tiers = parseTiers(opts.tiers);
   if (!task) throw new Error('no task given');
   if (!verify) throw new Error('--verify is required: the check that decides whether a cheaper model succeeded');
   const root = git(cwd, ['rev-parse', '--show-toplevel']).trim();
   // Snapshot the working tree as it is now (uncommitted edits and untracked files included,
   // ignored files left out) as a commit, using a throwaway index so yours is never touched.
-  const head = git(root, ['rev-parse', 'HEAD']).trim();
+  let head;
+  try { head = git(root, ['rev-parse', 'HEAD']).trim(); } catch { throw new Error('this repository has no commits yet: make one first'); }
   const snap = snapshot(root, head);
-  const untracked = [];
   let skipped = [];
   if (history?.length) {
     const ch = chooseStart(tiers, history);
     if (ch.start > 0) { skipped = tiers.slice(0, ch.start).map((t) => t.label); tiers = tiers.slice(ch.start); }
   }
-  if (dryRun) return { ok: false, dryRun: true, tiers, skipped, base: snap, untracked: untracked.length };
+  const deps = dependencyPaths(root);
+  if (dryRun) return { ok: false, dryRun: true, tiers, skipped, base: snap, deps };
 
-  const withScratch = (fn) => {
-    const wt = mkdtempSync(join(tmpdir(), 'ctx-cascade-'));
-    try {
-      git(root, ['worktree', 'add', '--detach', '-q', wt, snap]);
-      for (const f of untracked) { // carry untracked files over so the model sees the same tree
-        try { mkdirSync(dirname(join(wt, f)), { recursive: true }); copyFileSync(join(root, f), join(wt, f)); } catch { /* unreadable file: skip */ }
-      }
-      git(wt, ['add', '-A']);
-      return fn(wt, git(wt, ['write-tree']).trim());
-    } finally {
-      try { git(root, ['worktree', 'remove', '--force', wt]); } catch { rmSync(wt, { recursive: true, force: true }); }
-    }
+  // One scratch copy for the whole run, put back to its starting point before each step. Installed
+  // dependencies are copied once, and a model used twice (plan, then last tier) finds its start-up
+  // prompt still cached, because Claude Code's cache belongs to a folder.
+  const wt = mkdtempSync(join(tmpdir(), 'ctx-cascade-'));
+  const treeOf = (rev) => git(root, ['rev-parse', `${rev}^{tree}`]).trim();
+  const original = treeOf(snap);
+  let base = snap, note = '', planned = '', planUsd = 0, testUsd = 0, tests = [];
+  const attempts = [];
+  const totals = () => ({ attempts, planUsd, testUsd, tests, totalUsd: planUsd + testUsd + attempts.reduce((s, x) => s + x.costUsd, 0), skipped });
+  const reset = () => { git(wt, ['reset', '--hard', '-q', base]); git(wt, ['clean', '-fdq']); };
+  const changedSince = (tree) => git(wt, ['diff', '--cached', '--no-renames', '--name-status', tree]).trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const tool = checkTool(verify);
+  const ownTools = extraArgs.some((a) => /^--allowed-?tools/i.test(a));
+  const claude = (prompt, model, args, { check = false } = {}) => {
+    const all = ['-p', prompt, '--output-format', 'json', '--model', model, ...(check && tool && !ownTools ? ['--allowedTools', tool] : []), ...args, ...extraArgs];
+    const r = spawnSync(claudeBin, all, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
+    let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
+    return { data, usd: Number(data.total_cost_usd) || 0, error: r.error ? 'claude failed to run: ' + r.error.message : null };
+  };
+  const makePlan = () => {
+    reset();
+    log(`→ ${plan}: planning (read-only)…`);
+    // capped, so a planner that wanders cannot cost more than an attempt (default $1)
+    const r = claude(`${task}${note}\n\nDo not change any files. Explore the code as needed, then give a step-by-step implementation plan ` +
+      '(which files and functions, what to change, in what order, and how to check it) as your final answer.', plan,
+    ['--permission-mode', 'plan', '--max-budget-usd', String(budgetPerTier || 1)]);
+    planUsd = r.usd;
+    if (typeof r.data.result === 'string' && r.data.result.trim()) planned = `\n\nA plan written for this task by ${plan} (follow it unless the code shows it is wrong):\n${r.data.result.trim()}`;
+    log(`  plan: $${planUsd.toFixed(3)}${planned ? '' : ', no plan came back; carrying on without one'}`);
   };
 
-  // Guard 1: the check must fail before the change, or it cannot judge the change.
-  if (!allowPassingCheck) {
-    const before = withScratch((wt) => runCheck(verify, wt, timeoutMs));
-    if (before.pass) {
-      return { ok: false, stopped: 'check-already-passes', attempts: [], totalUsd: 0, applied: false, skipped,
-        message: `The check \`${verify}\` already passes on your tree, so it cannot tell whether a model did the task. ` +
-          'Add a test that fails until the task is done, or pass --allow-passing-check to rely on your own review.' };
-    }
-  }
+  try {
+    git(root, ['worktree', 'add', '--detach', '-q', wt, snap]);
+    copyInto(root, wt, [...deps, ...copy]);
 
-  // --plan <model>: one read-only planning run first (opusplan's split, with a check behind it):
-  // the strong model writes the plan once, cheaper tiers carry it out, escalating on failure.
-  let planned = '', planUsd = 0;
-  if (plan) {
-    withScratch((wt) => {
-      log(`→ planning with ${plan} (read-only)…`);
-      const args = ['-p', `${task}\n\nDo not change any files. Explore the code as needed, then give a step-by-step implementation plan ` +
-        '(which files and functions, what to change, in what order, and how to check it) as your final answer.',
-      '--output-format', 'json', '--model', plan, '--permission-mode', 'plan', ...extraArgs];
-      // capped, so a planner that wanders cannot cost more than an attempt (default $1)
-      args.push('--max-budget-usd', String(budgetPerTier || 1));
-      const r = spawnSync(claudeBin, args, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
-      let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
-      planUsd = Number(data.total_cost_usd) || 0;
-      if (typeof data.result === 'string' && data.result.trim()) planned = `\n\nA plan written for this task by ${plan} (follow it unless the code shows it is wrong):\n${data.result.trim()}`;
-      log(`  plan: $${planUsd.toFixed(3)}${planned ? '' : ', no plan came back; carrying on without one'}`);
-    });
-  }
-  const attempts = [];
-  let note = '';
-  for (const tier of tiers) {
-    const out = withScratch((wt, baseTree) => {
-      const args = ['-p', task + planned + note, '--output-format', 'json', '--model', tier.model, '--permission-mode', 'acceptEdits', ...extraArgs];
-      if (tier.advisor) args.push('--advisor', tier.advisor);
-      if (budgetPerTier) args.push('--max-budget-usd', String(budgetPerTier));
+    // Guard 1: the check must fail before the change, or it cannot judge the change.
+    if (!allowPassingCheck) {
+      const before = runCheck(verify, wt, timeoutMs);
+      if (before.status === 126 || before.status === 127) {
+        return { ok: false, stopped: 'check-cannot-run', ...totals(), applied: false, message: `The check \`${verify}\` could not run, so nothing was spent:\n${before.tail}` };
+      }
+      if (before.timedOut) return { ok: false, stopped: 'check-timed-out', ...totals(), applied: false, message: `The check \`${verify}\` did not finish, so nothing was spent. Does it start a watcher?` };
+      if (before.pass && !testModel) {
+        return { ok: false, stopped: 'check-already-passes', ...totals(), applied: false,
+          message: `The check \`${verify}\` already passes on your tree, so it cannot tell whether a model did the task. ` +
+            'Add a test that fails until the task is done, or pass --allow-passing-check to rely on your own review.' };
+      }
+      if (before.pass) {
+        // Test first: the strong model says what "done" means as a failing test. From then on that
+        // test is part of the starting point, so no tier may edit it.
+        reset();
+        log(`→ ${testModel}: your tests pass today, so writing one that fails until this is done…`);
+        const r = claude(`${task}\n\nDo NOT implement this. Write the smallest test(s) that fail on today's code and will pass once it is done properly, ` +
+          `covering the main case and the edge cases the request implies. Follow the project's existing test style, change only test files, ` +
+          `and test behaviour rather than one particular implementation. \`${verify}\` must pick the test(s) up and fail.`, testModel,
+        ['--permission-mode', 'acceptEdits', '--max-budget-usd', String(budgetPerTier || 1)], { check: true });
+        testUsd = r.usd;
+        git(wt, ['add', '-A']);
+        const changed = changedSince(original);
+        const outside = changed.filter(([, p]) => !isTestPath(p)).map(([, p]) => p);
+        const tree = git(wt, ['write-tree']).trim(); // before the check runs, so files it writes stay out
+        const after = changed.length && !outside.length ? runCheck(verify, wt, timeoutMs) : null;
+        const why = r.error || (!changed.length ? 'it wrote no test' : outside.length ? `it also changed files that are not tests (${outside.slice(0, 3).join(', ')})`
+          : after.pass ? 'the test it wrote already passes' : null);
+        log(`  test: $${testUsd.toFixed(3)}, ${why || changed.map(([, p]) => p).join(', ')}`);
+        if (why) return { ok: false, stopped: 'no-failing-test', ...totals(), applied: false, message: `Could not get a failing test for this: ${why}. Spent $${testUsd.toFixed(3)}; your working tree is untouched. Write the test yourself, then run this again.` };
+        tests = changed.map(([, p]) => p);
+        base = git(root, ['-c', 'user.name=ctx-holder', '-c', 'user.email=ctx-holder@localhost', 'commit-tree', tree, '-p', snap, '-m', 'ctx-holder tests']).trim();
+      }
+    }
+
+    if (plan && planWhen === 'first') makePlan();
+    for (const [i, tier] of tiers.entries()) {
+      // Opus plans only after a cheaper model has failed, and not when it is about to do the work itself.
+      if (plan && planWhen !== 'first' && i > 0 && !planned && !planUsd && tier.model !== plan) makePlan();
+      reset();
+      const baseTree = treeOf(base);
       log(`→ ${tier.label}: working in a scratch copy…`);
-      const r = spawnSync(claudeBin, args, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
-      let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
-      const a = { tier: tier.label, costUsd: Number(data.total_cost_usd) || 0, turns: data.num_turns ?? null, pass: false, reason: null };
-      if (r.error) a.reason = 'claude failed to run: ' + r.error.message;
+      const how = tool && !ownTools ? `\n\nRun \`${verify}\` to check your work, and keep going until it passes. Don't edit existing tests.` : '';
+      const r = claude(task + (tests.length ? `\n\nThe test(s) in ${tests.join(', ')} describe what done means.` : '') + how + planned + note, tier.model,
+        ['--permission-mode', 'acceptEdits', ...(tier.advisor ? ['--advisor', tier.advisor] : []), ...(budgetPerTier ? ['--max-budget-usd', String(budgetPerTier)] : [])], { check: true });
+      const a = { tier: tier.label, costUsd: r.usd, turns: r.data.num_turns ?? null, pass: false, reason: r.error };
       git(wt, ['add', '-A']);
-      const changed = git(wt, ['diff', '--cached', '--name-status', baseTree]).trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
+      const changed = changedSince(baseTree);
       const touchedTests = changed.filter(([st, p]) => st[0] !== 'A' && isTestPath(p)).map(([, p]) => p);
+      const patch = git(wt, ['diff', '--cached', '--no-color', baseTree]);
       let check = null;
       if (!a.reason && !changed.length) a.reason = 'made no changes';
       else if (!a.reason && touchedTests.length && !allowTestEdits) a.reason = `edited existing tests (${touchedTests.slice(0, 3).join(', ')})`;
@@ -164,24 +274,24 @@ export function runCascade(opts) {
       log(`  ${tier.label}: $${a.costUsd.toFixed(3)}, ${a.turns ?? '?'} turns, ${a.pass ? 'check passed' : a.reason}`);
       attempts.push(a);
       if (!a.pass) {
-        if (carry) note = check
-          ? `\n\n(A cheaper model already tried this. Afterwards the check \`${verify}\` failed with:\n${check.tail}\n)`
-          : `\n\n(A cheaper model already tried this and ${a.reason}.${touchedTests.length ? ' Do not change existing tests.' : ''})`;
-        return null;
+        if (carry) note = handoff({ tier: tier.label, verify, reason: a.reason, patch, files: changed.map(([, p]) => p), check });
+        continue;
       }
-      const patch = git(wt, ['diff', '--cached', '--binary', baseTree]);
+      // From the staged tree, taken before the check ran, so files the check wrote stay out of it.
+      const full = git(wt, ['diff', '--cached', '--binary', original]);
       const pf = join(tmpdir(), `ctx-cascade-${process.pid}-${Date.now()}.patch`);
-      writeFileSync(pf, patch);
+      writeFileSync(pf, full);
       let applied = false;
       // The patch was made against a snapshot of your working tree, so apply it to the working
       // tree only (your index is left alone). If you edited the same lines meanwhile, fall back
       // to a three-way merge.
       try { git(root, ['apply', '--whitespace=nowarn', pf]); applied = true; }
       catch { try { git(root, ['apply', '--3way', '--whitespace=nowarn', pf]); applied = true; } catch (e) { a.applyError = String(e.stderr || e.message).trim(); } }
-      rmSync(pf, { force: true });
-      return { applied, files: changed.map(([, p]) => p) };
-    });
-    if (out) return { ok: true, winner: tier.label, attempts, planUsd, totalUsd: planUsd + attempts.reduce((s, x) => s + x.costUsd, 0), applied: out.applied, files: out.files, skipped };
+      if (applied) rmSync(pf, { force: true }); else a.patchFile = pf; // paid for: keep it
+      return { ok: true, winner: tier.label, ...totals(), applied, files: changedSince(original).map(([, p]) => p) };
+    }
+    return { ok: false, winner: null, ...totals(), applied: false };
+  } finally {
+    try { git(root, ['worktree', 'remove', '--force', wt]); } catch { rmSync(wt, { recursive: true, force: true }); try { git(root, ['worktree', 'prune']); } catch { /* none */ } }
   }
-  return { ok: false, winner: null, attempts, planUsd, totalUsd: planUsd + attempts.reduce((s, x) => s + x.costUsd, 0), applied: false, skipped };
 }

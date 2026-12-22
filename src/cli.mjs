@@ -25,10 +25,12 @@ Context (no AI involved):
 Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
                                      where your Claude Code money went, and the same tokens at Sonnet/Haiku prices
-  ctx-holder run "<task>" --verify "<check>" [--tiers haiku,sonnet,opus] [--budget-per-tier 2] [--plan opus | --no-plan]
-                                     try the cheapest model first in a scratch copy; escalate only if the check fails.
-                                     The check must fail before the task; edits to existing tests count as a failure
-                                     (--allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
+  ctx-holder run "<task>" [--verify "<check>"] [--tiers haiku,sonnet,opus] [--budget-per-tier 2]
+                                     Haiku tries in a scratch copy, your tests decide, and Sonnet or Opus step in only if it fails.
+                                     Finds your test command itself. If the tests already pass, Opus first writes one that fails
+                                     until the task is done. Opus plans only after a failure.
+                                     (--no-plan, --plan-first, --no-test-first, --test-model sonnet, --copy .env.test,
+                                     --allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
   ctx-holder profile advised|frugal|off [--dry-run]
                                      advised: Sonnet + Opus advisor · frugal: Haiku + Opus advisor, Haiku subagents
 
@@ -47,6 +49,8 @@ Memory (scoped to the current git repo):
   ctx-holder forget <id>
 
 Setup:
+  ctx-holder setup [--undo] [--dry-run]
+                           code search on Haiku instead of Opus, a status line, and this command in your terminal
   ctx-holder doctor        check Node, git and Claude Code
   ctx-holder tips          how to get the most from ctx-holder
   ctx-holder install       register with Claude Code from this checkout (or use the plugin, see README)
@@ -107,6 +111,7 @@ async function main() {
     }
     case 'cost': {
       const { listSessions, analyzeSession, combine, formatReport, projectsDir, calibrate, calibrationLine } = await import('./costs.mjs');
+      const { PRICES_CHECKED } = await import('./pricing.mjs');
       const { execFileSync } = await import('node:child_process');
       let project = null;
       if (!argv.includes('--all')) { try { project = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { project = process.cwd(); } }
@@ -120,35 +125,56 @@ async function main() {
       console.log(formatReport(t, { title: sid ? `Session ${sid}` : project ? `Last ${days} days in ${project}` : `Last ${days} days, all projects` }));
       const cal = calibrationLine(calibrate(files));
       if (cal) console.log('\n' + cal);
-      if (t.calls) console.log('\nList prices, checked 2026-12-05. Ways to cut it: ctx-holder profile advised | ctx-holder run --verify');
+      if (t.calls) console.log('\nList prices, checked ' + PRICES_CHECKED + '. Ways to cut it: ctx-holder setup | ctx-holder run "<task>"');
       return;
     }
     case 'run': {
-      const { runCascade } = await import('./cascade.mjs');
+      const { runCascade, detectCheck } = await import('./cascade.mjs');
       const { Store } = await import('./store.mjs');
       const dd = argv.indexOf('--');
       const extraArgs = dd >= 0 ? argv.slice(dd + 1) : [];
       const own = dd >= 0 ? argv.slice(0, dd) : argv;
-      const VALUED = new Set(['--verify', '--tiers', '--budget-per-tier', '--plan']);
+      const VALUED = new Set(['--verify', '--tiers', '--budget-per-tier', '--plan', '--test-model', '--copy']);
       const fl = (n, d) => { const i = own.indexOf(n); return i >= 0 ? own[i + 1] : d; };
-      const task = own.slice(1).filter((a, i, all) => !a.startsWith('--') && !VALUED.has(all[i])).join(' ');
+      const task = own.slice(1).filter((a, i, all) => !a.startsWith('--') && !VALUED.has(all[i - 1])).join(' ');
+      if (!task) { console.error('usage: ctx-holder run "<task>" [--verify "<test command>"]'); process.exit(1); }
+      let verify = fl('--verify', null);
+      if (!verify) {
+        const { execFileSync } = await import('node:child_process');
+        try { verify = detectCheck(execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()); }
+        catch { console.error('Run this inside a git repository.'); process.exit(1); }
+        if (!verify) { console.error('No test command found in this project. Give one: --verify "<command that fails until the task is done>"'); process.exit(1); }
+        console.error(`Checking with \`${verify}\` (change it with --verify).`);
+      }
       const store = new Store();
       const history = own.includes('--no-adaptive') ? null : store.cascadeHistory();
-      const r = runCascade({ task, verify: fl('--verify'), tiers: fl('--tiers', 'haiku,sonnet,opus'), budgetPerTier: fl('--budget-per-tier', null),
+      const tiers = fl('--tiers', 'haiku,sonnet,opus');
+      const r = runCascade({ task, verify, tiers, budgetPerTier: fl('--budget-per-tier', null),
         extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), history,
         allowPassingCheck: own.includes('--allow-passing-check'), allowTestEdits: own.includes('--allow-test-edits'),
-        // On by default: Opus plans once (read-only, capped), the tiers carry it out. Skipped when the
-        // first tier is already the planner, or with --no-plan.
-        plan: own.includes('--no-plan') ? null : ((p) => (/^opus/.test(fl('--tiers', 'haiku,sonnet,opus')) && p === 'opus' ? null : p))(fl('--plan', 'opus')),
+        // Opus plans only once a cheaper model has failed (--plan-first: before anything else; --no-plan: never)
+        plan: own.includes('--no-plan') ? null : ((p) => (/^opus/.test(tiers) && p === 'opus' ? null : p))(fl('--plan', 'opus')),
+        planWhen: own.includes('--plan-first') ? 'first' : 'after-failure',
+        // Tests already pass: Opus writes a failing one first (--no-test-first: stop instead)
+        testModel: own.includes('--no-test-first') ? null : fl('--test-model', 'opus'),
+        copy: (fl('--copy', '') || '').split(',').map((x) => x.trim()).filter(Boolean),
         log: (m) => console.error(m) });
       if (r.attempts?.length) store.recordCascade(r.attempts);
       store.close();
       if (r.skipped?.length) console.error(`Skipped ${r.skipped.join(', ')}: in this repo it has failed often enough that starting higher is cheaper on average (--no-adaptive to always start at the bottom).`);
-      if (r.dryRun) { console.log(`Would try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree (${r.untracked} untracked files copied in).`); return; }
+      if (r.dryRun) { console.log(`Would check with \`${verify}\` and try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree${r.deps.length ? `, with ${r.deps.slice(0, 4).join(', ')} copied in` : ''}.`); return; }
       if (r.stopped) { console.log(r.message); process.exitCode = 2; return; }
-      const spent = `$${r.totalUsd.toFixed(3)} over ${r.attempts.length} attempt(s)`;
-      if (r.ok) console.log(`Done on ${r.winner} for ${spent}. ` + (r.applied ? `Changed ${r.files.length} file(s) in your working tree; review with git diff.` : `Could not apply the change cleanly: ${r.attempts.at(-1).applyError}`));
-      else { console.log(`No tier passed. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
+      const parts = [r.testUsd ? `test $${r.testUsd.toFixed(3)}` : '', r.planUsd ? `plan $${r.planUsd.toFixed(3)}` : '', ...r.attempts.map((a) => `${a.tier} $${a.costUsd.toFixed(3)}`)].filter(Boolean);
+      const spent = `$${r.totalUsd.toFixed(3)} (${parts.join(', ')})`;
+      if (r.ok) {
+        console.log(`Done on ${r.winner} for ${spent}. ` + (r.applied ? `Changed ${r.files.length} file(s) in your working tree; review with git diff.` : `The change would not apply cleanly to your tree. It is saved as ${r.attempts.at(-1).patchFile}: ${r.attempts.at(-1).applyError}`));
+        if (r.tests.length && r.applied) console.log(`Read the new test first (${r.tests.join(', ')}): it is what decided the work was done.`);
+      } else { console.log(`No tier passed. Spent ${spent}. Your working tree is untouched.`); process.exitCode = 1; }
+      return;
+    }
+    case 'setup': {
+      const { setup } = await import('../scripts/setup.mjs');
+      setup({ dry: argv.includes('--dry-run'), undo: argv.includes('--undo') });
       return;
     }
     case 'profile': {
@@ -254,10 +280,13 @@ async function main() {
         if (kinds.length) {
           const total = kinds.reduce((a, k) => a + Number(k.saved), 0);
           ok(`last 7 days, all projects: ${kinds.map((k) => `${k.n} ${(label[k.kind] || [k.kind, k.kind])[k.n === 1 ? 0 : 1]}`).join(', ')}; ~${fmtTok(total)} tokens saved`);
-        } else {
-          note('nothing saved in the last 7 days. That can be normal: ctx-holder only acts on files over ~6,000 tokens, ' +
-            'unchanged re-reads, and when Claude calls context_for (try asking: "use context_for to find the code for <your task>")');
-        }
+        } else note('no reads or command output shortened in the last 7 days (it acts on files over ~3,000 tokens, unchanged re-reads and long output)');
+        const given = st.counted('pointers-given'), opened = st.counted('pointers-opened');
+        if (given) ok(`last 7 days: pointed Claude at likely files for ${given} request${given > 1 ? 's' : ''}; it opened one of them in ${opened} (${Math.round(100 * opened / given)}%)`);
+        else note('no pointers given yet: they appear when a request names no file');
+        const { exploreNeedsSetup } = await import('../scripts/setup.mjs');
+        if (exploreNeedsSetup(root || process.cwd())) note('code search still runs on Claude Code\'s default agent (Opus): /ctx-holder:setup moves it to Haiku');
+        else ok('code search has its own agent file, so it no longer defaults to Opus');
         st.close();
       } catch (e) { bad(`memory database: ${e.message}`); }
       console.log(fails ? `\n${fails} problem${fails > 1 ? 's' : ''} found.` : '\nctx-holder is installed and working.');

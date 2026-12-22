@@ -141,4 +141,60 @@ assert.ok(report.systemMessages.some((m) => /ctx-holder \d+\.\d+\.\d+ is on/.tes
   assert.equal(r, 0);
   assert.match(sent, /ctx-holder \d+\.\d+\.\d+ health check[\s\S]*MCP server starts and offers \d+ tools/, '/ctx-holder:status output reaches the model');
 }
+
+/** One headless run of the real CLI against a fresh stand-in API; returns what the model was sent. */
+async function session(script, cliArgs, { cwd = proj, extra = {}, cmd = claude, plugin = true } = {}) {
+  const m = await startMock(script);
+  const res = await new Promise((resolve) => {
+    const p = spawn(cmd, [...cliArgs, ...(plugin ? ['--plugin-dir', root] : [])], { cwd, env: { ...env, ANTHROPIC_BASE_URL: m.url, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let so = ''; p.stdout.on('data', (c) => (so += c)); p.stderr.on('data', (c) => (so += c));
+    const timer = setTimeout(() => p.kill('SIGKILL'), 120_000);
+    p.on('close', (code) => { clearTimeout(timer); resolve({ code, so }); });
+  });
+  const reqs = m.mainRequests().map((q) => q.body);
+  await m.close();
+  return { ...res, reqs };
+}
+
+// Pointers: a request that names no file reaches the model with the likely file and line
+{
+  const { reqs } = await session([{ text: 'ok' }], ['-p', 'the retry delay grows too slowly', '--model', 'opus']);
+  assert.match(JSON.stringify(reqs[0].messages), /Likely files for this request[\s\S]*src\/big\.js: retryWithBackoff \(line \d+\)/, 'pointers reach the model');
+}
+// Setup: Claude Code's code search moves from Opus to Haiku
+{
+  const find = [{ tool: 'Agent', input: { subagent_type: 'Explore', description: 'find it', prompt: 'find the retry code', run_in_background: false } }, { text: 'src/big.js' }, { text: 'done' }];
+  const models = async () => (await session(find, ['-p', 'where is the retry code', '--model', 'opus', '--permission-mode', 'bypassPermissions'])).reqs.map((r) => /haiku|sonnet|opus/.exec(r.model)[0]);
+  assert.deepEqual(await models(), ['opus', 'opus', 'opus'], 'before setup');
+  execFileSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'setup'], { env, stdio: 'pipe' });
+  assert.deepEqual(await models(), ['opus', 'haiku', 'opus'], 'after setup');
+}
+// ctx-holder run with the real CLI, started from inside another Claude Code, in a project whose
+// tests need node_modules and already pass: Opus writes the test, Haiku runs the check and does the work.
+{
+  const app = join(home, 'app');
+  mkdirSync(join(app, 'node_modules', 'dep'), { recursive: true }); mkdirSync(join(app, 'test'));
+  writeFileSync(join(app, 'node_modules', 'dep', 'index.js'), 'module.exports = 6\n');
+  writeFileSync(join(app, '.gitignore'), 'node_modules\n');
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'app', scripts: { test: 'node --test' } }));
+  writeFileSync(join(app, 'test', 'base.test.js'), "require('node:test')('dep', () => require('assert').equal(require('dep'), 6))\n");
+  const ge = (...a) => execFileSync('git', ['-C', app, ...a], { stdio: 'pipe' }).toString();
+  ge('init', '-q'); ge('config', 'user.email', 'e@e'); ge('config', 'user.name', 'e'); ge('add', '.'); ge('commit', '-qm', 'init');
+  const here = (b) => /(?:\/[\w.-]+)+\/ctx-cascade-\w+/.exec(JSON.stringify(b))[0];
+  const steps = [
+    { tool: 'Write', input: (b) => ({ file_path: join(here(b), 'test', 'mul.test.js'), content: "require('node:test')('mul', () => require('assert').equal(require('../mul')(2, 3), require('dep')))\n" }) },
+    { text: 'test written' },
+    { tool: 'Write', input: (b) => ({ file_path: join(here(b), 'mul.js'), content: 'module.exports = (a, b) => a * b\n' }) },
+    { tool: 'Bash', input: { command: 'npm test', description: 'check' } },
+    { tool: 'Bash', input: { command: 'touch /tmp/should-not-run', description: 'not allowed' } },
+    { text: 'done' },
+  ];
+  const r = await session(steps, ['--no-warnings', join(root, 'src/cli.mjs'), 'run', 'add mul(a, b)'], { cwd: app, extra: { CLAUDECODE: '1' }, cmd: process.execPath, plugin: false });
+  assert.equal(r.code, 0, r.so); assert.match(r.so, /Checking with `npm test`/); assert.match(r.so, /Done on haiku/);
+  assert.deepEqual(r.reqs.map((q) => /haiku|sonnet|opus/.exec(q.model)[0]), ['opus', 'opus', 'haiku', 'haiku', 'haiku', 'haiku']);
+  const answers = r.reqs.at(-1).messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => JSON.stringify(b.content));
+  assert.match(answers[1], /pass 2/, 'Haiku could run the check: ' + answers[1]);
+  assert.match(answers[2], /permission|approval|denied/i, 'and nothing else: ' + answers[2]);
+  assert.equal(ge('status', '--porcelain', '-uall').trim(), '?? mul.js\n?? test/mul.test.js', 'the change and its test land in your tree');
+}
 console.log('e2e passed: real Claude Code CLI + ctx-holder plugin');

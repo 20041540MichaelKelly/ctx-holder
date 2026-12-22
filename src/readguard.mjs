@@ -81,11 +81,6 @@ export function skeletonView(path, text, task, { keepRatio = 0.5 } = {}) {
 }
 
 /**
- * Decide what Claude should see for a Read.
- * Returns { output, used, baseline, kind, state } or null to leave the result untouched.
- * store: has getReadState/setReadState. env: thresholds.
- */
-/**
  * Where the conversation stands, from its transcript: the prompt size of the latest API call
  * (input + cache writes + cache reads, in real tokens), its model, and how many calls so far.
  */
@@ -106,10 +101,10 @@ export function promptState(transcriptPath) {
   return null;
 }
 
-// From the read guard benchmark (PAPER.md 5.7): follow-up reads per outlined file, and the share of
-// the full file they bring back. Outline sizes are in estimated tokens (characters / 4); 3
+// From the read guard benchmark at 3,000 tokens (bench/results/readguard-3000.json): follow-up reads
+// per outlined file, and the share of the full file they bring back. Outline sizes are in estimated tokens (characters / 4); 3
 // characters per real token is the most conservative tool-output figure measured (PAPER.md 5.10).
-const FOLLOW_UPS = 0.76, FOLLOW_UP_SHARE = 0.038, CHARS_PER_TOKEN = 3, CALL_OUTPUT = 60;
+const FOLLOW_UPS = 0.8, FOLLOW_UP_SHARE = 0.058, CHARS_PER_TOKEN = 3, CALL_OUTPUT = 60;
 
 /**
  * Does an outline lower the bill here? The cost model of PAPER.md section 6:
@@ -148,6 +143,11 @@ export function planSwitchLikely(permissionMode, model, env = process.env) {
   return !/^(opus|claude-opus)/i.test(configured);
 }
 
+/**
+ * Decide what Claude should see for a Read.
+ * Returns { output, used, baseline, kind } or null to leave the result untouched.
+ * store: has getReadState/setReadState. env: thresholds. getState: () => promptState(...), called only when an outline is possible.
+ */
 export function guardRead({ session, filePath, relPath, input, text, task, store, env = process.env, getState = null }) {
   if (!session || !filePath || text == null) return null;
   if (input.offset != null || input.limit != null || input.pages != null) return null; // deliberate partial read
@@ -166,7 +166,7 @@ export function guardRead({ session, filePath, relPath, input, text, task, store
   }
 
   // 2) first full read of a large parseable file (outline)
-  const min = Number(env.CTX_HOLDER_SKELETON_TOKENS ?? 6000);
+  const min = Number(env.CTX_HOLDER_SKELETON_TOKENS ?? 3000);
   const firstLook = !prev; // once Claude has seen a file in this session, later versions come back in full
   if (min > 0 && firstLook && full >= min && PARSEABLE.test(filePath)) {
     const v = skeletonView(relPath, text, task);

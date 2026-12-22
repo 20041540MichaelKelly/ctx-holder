@@ -10,9 +10,9 @@ import { join, dirname } from 'node:path';
 
 export const PROFILES = {
   advised: { model: 'sonnet', advisorModel: 'opus', subagentModel: null,
-    note: 'Sonnet 5.5 writes the code; Opus 5.5 is consulted at key decisions. List prices are half of Opus.' },
+    note: 'Sonnet writes the code; Opus is consulted at key decisions. List prices are half of Opus.' },
   frugal: { model: 'haiku', advisorModel: 'opus', subagentModel: 'haiku',
-    note: 'Haiku 5.5 writes the code; Opus 5.5 is consulted at key decisions; subagents run on Haiku. Best with a test suite.' },
+    note: 'Haiku writes the code; Opus is consulted at key decisions; subagents run on Haiku. Best with a test suite.' },
 };
 
 const settingsPath = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
