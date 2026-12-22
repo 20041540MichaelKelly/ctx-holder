@@ -128,7 +128,7 @@ Within a session, every file block and every expanded body returned is recorded 
 
 `context_for` saves nothing unless the agent calls it. The read guard applies the same ideas to the agent's own `Read` calls, through Claude Code's `PostToolUse` hook, which can replace a built-in tool's result via `updatedToolOutput` ([Claude Code changelog, May 2026](https://scripps-ai-enablement.github.io/sci-ai-enabler/guide/advanced/hooks.html)). It acts only on full reads of text files; a read with an offset or limit is the agent asking for specific lines and is never touched. Per session it keeps, for each path, the content hash last seen and what was sent.
 
-1. **First full read of a large source file** (at least 6,000 estimated tokens, about 24 KB): the skeleton of Section 3.6, every shown line verbatim. Claude Code accepts a replacement only in the tool's own output shape, and for `Read` that is the file's text, which it numbers 1, 2, 3, … itself; shown lines therefore cannot keep their real numbers. Each hidden body becomes one line giving its name, its real line range and the exact `offset` and `limit` that show it, so the real position of every shown line can be recovered. An earlier version returned plain text with real line numbers; an end-to-end test (Section 4) found that Claude Code silently discards a replacement of the wrong shape and sends the original file. Bodies are opened best match first against the user's latest prompt, using BM25-style scores with idf over the file's own bodies, until the view reaches half the file's tokens. If the view would still exceed 70% of the file, the file passes through.
+1. **First full read of a large source file** (at least 3,000 estimated tokens since version 0.15, about 12 KB; 6,000 before that and in Section 5.7's table): the skeleton of Section 3.6, every shown line verbatim. Claude Code accepts a replacement only in the tool's own output shape, and for `Read` that is the file's text, which it numbers 1, 2, 3, … itself; shown lines therefore cannot keep their real numbers. Each hidden body becomes one line giving its name, its real line range and the exact `offset` and `limit` that show it, so the real position of every shown line can be recovered. An earlier version returned plain text with real line numbers; an end-to-end test (Section 4) found that Claude Code silently discards a replacement of the wrong shape and sends the original file. Bodies are opened best match first against the user's latest prompt, using BM25-style scores with idf over the file's own bodies, until the view reaches half the file's tokens. If the view would still exceed 70% of the file, the file passes through.
 2. **Re-read of an unchanged file**, after a full read in the same session: a one-line note that the earlier result is still current. Claude Code returned a similar stub itself until v2.1.317 removed it ([wmedia, 2026](https://wmedia.es/en/tips/claude-code-rereading-same-file-tokens)).
 3. **Everything else passes through.** In particular, a second full read after a skeleton or a note returns the whole file, so the agent can never be stuck behind the guard, and a file the agent has already seen comes back in full after it changes.
 
@@ -365,6 +365,21 @@ We first checked what Claude Code 2.1.339 does by itself. Output up to 30,000 ch
 
 On 107 real outputs (`bench/outputs.mjs`): file listings, recursive searches for five common words and full `pytest -v` runs from five Python projects, plus test runs at the parent commit of every fourth A/B task, which fail, run both with and without `-v`. Of these, 39 fell in the first band. The guard shortened 36 of them, keeping 44.1% of their tokens (searches 45.4%, test logs 43.5%). In every shortened output, each failing test (28 of 28 logs), final summary line, matching file and listed directory was still there. In the second band (22 outputs), Claude Code's own 2KB preview contained the failing tests in 0 of 8 failing runs and the summary line in 0 of 9; the digest contained both in all of them. No tokens are saved there, since the preview is already small. The gain is that the failure is shown at once rather than in a file Claude has to go and read. Whether shortened output changes how often tasks are solved is for the paid comparison to show.
 
+### 5.16 Pointing at files instead of adding code
+
+Section 5.11 found that adding packed code to a prompt unasked wastes most of its tokens. A list of file names costs a tenth as much, so it can afford to be wrong more often. Since version 0.15, when a request names no file, the prompt hook adds up to five ranked paths, each with up to three definitions that share a word with the request, and their line numbers. Files scoring under 40% of the best are left out. Nothing is added when the best file shares no word with the request in its path or definitions and fewer than two in its text.
+
+On the 900 test commits (`bench/pointers.mjs`, weights tuned on the other five repositories, tests not listed):
+
+| | Commit message | Code names removed (5.12) |
+| --- | --- | --- |
+| Requests given pointers | 92.7% | 78.0% |
+| of those, a changed file is listed | 89.7% | 77.6% |
+| of those, the first file is a changed one | 59.2% | 42.2% |
+| Mean estimated tokens | 101 | 90 |
+
+The 40% cut-off, the limit of five and the word test were set by hand, and the word test was added after a first run on the same commits. This measures whether the right file is listed. It does not show that Claude then searches less or that the bill falls. The hook counts how often Claude opens a listed file, so each user can check the first of these.
+
 ## 6 Discussion, limitations and threats to validity
 
 The largest saving comes from refusing the all-or-nothing choice of whole-file packing. Most of a file's tokens sit in bodies unrelated to the task. A skeleton buys breadth at 18% to 25% of a file's tokens in five of six repositories, and query-matched bodies buy depth only where the task points. Better ranking helps too, but in Section 5.3 the packing change was worth more than the ranking change at every budget.
@@ -448,6 +463,8 @@ For Opus, cache writes were the largest share of the bill: 37% at the billed pri
 ### 7.4 Limits
 
 The tasks were short and mostly easy. Every model solved at least 87% of the 31, so a cascade rarely had to pay for a failed cheap attempt. On hard tasks a cheap model fails more often, and each failure costs its full run before the escalation. The judge here was the benchmark's own, which is exact; a real test suite can pass a wrong change, and the cascade then stops at a wrong answer. The cascade suits tasks with a trustworthy check. For open-ended work the advisor pattern is the better fit, and its published numbers are Anthropic's own. Thirty-one shared tasks is a small sample, as the width of the intervals shows. We did not run `ctx-holder run` against the paid API, because the session that built it had no Claude Code sign-in; its tests use a stand-in for `claude`.
+
+**Changes in version 0.15.** Until then the cascade's scratch copy lacked installed dependencies, so in projects that need them every tier failed the check; and the tiers could not run the check themselves. Neither affects the results above, which re-analyse other people's runs, but both meant the tool did not deliver them. Since 0.13 the tool had also bought an Opus plan before every task. If a plan costs a share x of an Opus run and changes no outcome, planning first costs 41% + x of Opus on the 31 tasks, and planning only after Haiku fails costs 41% + (4/31)x, so the plan now waits for a failure. When the check passes before any work, a strong model first writes a failing test, which then cannot be edited. We have not measured how good those tests are; a weak one lets wrong work through, as in the f analysis above.
 
 ## 8 Conclusion and future work
 

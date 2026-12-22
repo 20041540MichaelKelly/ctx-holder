@@ -1,0 +1,129 @@
+{
+ "queries": 900,
+ "full": {
+  "given": 0.927,
+  "anyNeeded": 0.897,
+  "firstNeeded": 0.592,
+  "recall": 0.853,
+  "files": 4.2,
+  "tokens": 101
+ },
+ "vague": {
+  "given": 0.78,
+  "anyNeeded": 0.776,
+  "firstNeeded": 0.422,
+  "recall": 0.719,
+  "files": 4.5,
+  "tokens": 90
+ },
+ "perRepo": {
+  "express": {
+   "full": {
+    "given": 0.927,
+    "anyNeeded": 0.878,
+    "firstNeeded": 0.662,
+    "recall": 0.853,
+    "files": 4,
+    "tokens": 76
+   },
+   "vague": {
+    "given": 0.773,
+    "anyNeeded": 0.81,
+    "firstNeeded": 0.474,
+    "recall": 0.767,
+    "files": 4.3,
+    "tokens": 70
+   }
+  },
+  "flask": {
+   "full": {
+    "given": 0.94,
+    "anyNeeded": 0.865,
+    "firstNeeded": 0.574,
+    "recall": 0.787,
+    "files": 4.6,
+    "tokens": 101
+   },
+   "vague": {
+    "given": 0.627,
+    "anyNeeded": 0.83,
+    "firstNeeded": 0.426,
+    "recall": 0.696,
+    "files": 4.9,
+    "tokens": 93
+   }
+  },
+  "cobra": {
+   "full": {
+    "given": 0.953,
+    "anyNeeded": 0.916,
+    "firstNeeded": 0.538,
+    "recall": 0.88,
+    "files": 4,
+    "tokens": 128
+   },
+   "vague": {
+    "given": 0.873,
+    "anyNeeded": 0.84,
+    "firstNeeded": 0.481,
+    "recall": 0.789,
+    "files": 4.3,
+    "tokens": 117
+   }
+  },
+  "hono": {
+   "full": {
+    "given": 0.987,
+    "anyNeeded": 0.905,
+    "firstNeeded": 0.669,
+    "recall": 0.861,
+    "files": 4.3,
+    "tokens": 106
+   },
+   "vague": {
+    "given": 0.773,
+    "anyNeeded": 0.638,
+    "firstNeeded": 0.353,
+    "recall": 0.584,
+    "files": 4.7,
+    "tokens": 96
+   }
+  },
+  "requests": {
+   "full": {
+    "given": 0.887,
+    "anyNeeded": 0.895,
+    "firstNeeded": 0.496,
+    "recall": 0.853,
+    "files": 4.5,
+    "tokens": 98
+   },
+   "vague": {
+    "given": 0.84,
+    "anyNeeded": 0.802,
+    "firstNeeded": 0.413,
+    "recall": 0.763,
+    "files": 4.6,
+    "tokens": 86
+   }
+  },
+  "gin": {
+   "full": {
+    "given": 0.867,
+    "anyNeeded": 0.923,
+    "firstNeeded": 0.608,
+    "recall": 0.886,
+    "files": 3.9,
+    "tokens": 94
+   },
+   "vague": {
+    "given": 0.793,
+    "anyNeeded": 0.739,
+    "firstNeeded": 0.378,
+    "recall": 0.698,
+    "files": 4.4,
+    "tokens": 79
+   }
+  }
+ }
+}

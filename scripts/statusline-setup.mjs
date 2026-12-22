@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const STATUSLINE_COPY = join(homedir(), '.ctx-holder', 'statusline.mjs');
-const settingsPath = () => join(homedir(), '.claude', 'settings.json');
+const settingsPath = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
 const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Copy the self-contained status line script to ~/.ctx-holder so plugin updates don't move it. */

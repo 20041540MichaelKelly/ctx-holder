@@ -12,6 +12,8 @@ npm test
 
 To try your changes inside Claude Code, load the plugin straight from your clone: `claude --plugin-dir .`
 
+New here, or a coding agent? [`AGENTS.md`](AGENTS.md) has the commands and rules, and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains how it fits together and why.
+
 ## Making a change
 
 - Keep pull requests focused, with a test in `test/` for any behaviour change.

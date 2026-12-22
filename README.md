@@ -41,13 +41,12 @@ Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings t
 
 ### Is it working?
 
-Each new session starts with a line like `ctx-holder 0.14.0 is on · saved ~12k tokens in this project over 7 days`, followed by three tips for getting the most from it. Tips for features you haven't used in this project come first, and the rest rotate. It is shown to you and costs no tokens. `/ctx-holder:tips` lists every tip with the ones you already use ticked, and `CTX_HOLDER_TIPS=0` hides them. For a full check, type **`/ctx-holder:status`** in Claude Code. It tests Node, the plugin, the MCP server and the index, and lists what ctx-holder did in the last week.
+Each new session starts with `ctx-holder 0.15.0 is on` and one tip, shown to you only. **Run `/ctx-holder:setup` once** (see [Start here](#start-here)). After that you should see, in normal use:
 
-Most of the time ctx-holder is quiet, and that's normal. It only steps in:
+- `ctx-holder: pointed Claude at src/auth/session.ts and 3 more` when a request names no file,
+- a "saved" line when a file of about 3,000 tokens or more is shown as an outline, an unchanged file is re-read, or long command output is shortened.
 
-- when Claude opens a file of about 6,000 tokens or more for the first time (you'll see a "saved" line),
-- when Claude re-reads a file that hasn't changed,
-- when Claude calls `context_for`. Claude Code loads plugin tools on demand, so Claude may not use it unprompted. Asking "use context_for to find the code for …" makes it.
+For a check, type **`/ctx-holder:status`**. It tests Node, the plugin, the MCP server and the index, and says how often Claude really opened one of the files ctx-holder pointed at.
 
 If nothing appears at all:
 
@@ -57,7 +56,7 @@ If nothing appears at all:
 | "ctx-holder is off: it needs Node 22.5 or newer" | Claude Code runs an older `node`. Install Node 22.13+ and make sure it's the one on your PATH. |
 | `/mcp` shows ctx-holder failed | Run `/ctx-holder:status`: it names the failing piece and the fix. |
 | Still on an older version | In a terminal run `claude plugin update ctx-holder@ctx-holder` (or update it from `/plugin`), then restart. |
-| `ctx-holder: command not found` in a terminal | The plugin doesn't add a terminal command. Use `/ctx-holder:status` and `/ctx-holder:statusline` inside Claude Code, or run `node <clone>/src/cli.mjs …` from a clone. |
+| `ctx-holder: command not found` in a terminal | Run `/ctx-holder:setup` in Claude Code: it adds the command and tells you if your PATH needs a line. |
 
 <details>
 <summary>Manual install from a clone (no plugin)</summary>
@@ -73,11 +72,25 @@ node scripts/install.mjs        # registers the MCP server + hooks (backs up ~/.
 Undo it with `node scripts/uninstall.mjs`. Use either the plugin or the manual install, not both, or you'll get duplicate hooks.
 </details>
 
+## Start here
+
+Three commands, typed in Claude Code:
+
+| | |
+| --- | --- |
+| `/ctx-holder:setup` | Once. Claude Code's built-in code search agent runs on Opus with a subscription or API key; this moves it to Haiku (`~/.claude/agents/Explore.md`). Also adds the status line and a `ctx-holder` terminal command. An Explore agent you already have is left alone. `ctx-holder setup --undo` removes all of it. |
+| `/ctx-holder:run <task>` | Gives the task to Haiku in a scratch copy. Your tests decide, and Sonnet or Opus step in only if it fails. |
+| `/ctx-holder:cost` | Where your spending went this week, from local logs. |
+
+Everything below happens by itself.
+
 ## What it does
 
-Once installed, it works on its own. Five things happen:
+Once installed, it works on its own. Six things happen:
 
-**1. Big files arrive as outlines.** The first time Claude reads a large source file (about 6,000 tokens or more) in a session, it gets every line outside function bodies, plus the bodies that match your request. Each hidden body is one line saying which file lines it covers and how to read them. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
+**0. Your request comes with the likely files.** When you write "users get logged out too early" and name no file, Claude normally spends its first calls searching. ctx-holder adds up to five likely files, the matching functions with line numbers, and each file's test: about 100 tokens, from the local index, with no AI. On 900 real commits the list held a file the change needed 90% of the time, and 78% with every code name taken out of the wording. It stays quiet when you name the file, for short replies and slash commands, and when the request shares no words with your code. `CTX_HOLDER_POINTERS=0` turns it off.
+
+**1. Big files arrive as outlines.** The first time Claude reads a large source file (about 3,000 tokens or more) in a session, it gets every line outside function bodies, plus the bodies that match your request. Each hidden body is one line saying which file lines it covers and how to read them. If Claude reads the whole file again, it gets all of it. On the benchmark's commits this cut those reads to about half their tokens, follow-up reads included.
 
 **2. Unchanged files aren't sent twice.** If Claude re-reads a file it already has and the file hasn't changed, it gets a one-line note instead of the whole file. Claude Code itself stopped doing this in v2.1.317. If Claude reads it once more, it gets the file, so it can never get stuck. Compaction and `/clear` reset this.
 
@@ -108,25 +121,32 @@ Cutting tokens only goes so far: Opus 5.5 lists at twice Sonnet 5.5's price and 
 **1. See where it goes.** Reads your local Claude Code transcripts, costs no tokens:
 
 ```bash
-node /path/to/ctx-holder/src/cli.mjs cost --days 7
+ctx-holder cost --days 7
 ```
 
 It splits the bill into cache writes, cache reads, output and input, shows subagents and the fixed start-up cost of each session, ranks tools by what their results cost (a result is paid once when written and again on every later turn), and reprices the same tokens at Sonnet and Haiku prices.
 
-**2. Cheapest model first, your tests decide.** For a task you can check with a command:
+**2. Cheapest model first, your tests decide.** `/ctx-holder:run <task>` in Claude Code, or in a terminal:
 
 ```bash
-node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
+ctx-holder run "fix the date parser bug in issue 42"
 ```
 
-It first checks that your check fails right now (if it already passes, it can't tell a fix from no change, so it stops). Then Opus writes a plan once, read-only and capped at $1 (`--no-plan` skips this). Haiku carries out the plan in a scratch copy of your repo, and your check runs. If the check passes, the change is copied into your working tree. If not, Sonnet gets the task plus the failing output, then Opus. Your working tree is never touched by a failed attempt. An attempt that changes nothing, or edits an existing test to make it pass, counts as a failure. Once a repo has enough history, a model that keeps failing there is skipped. `--tiers haiku,sonnet+opus` gives Sonnet an Opus advisor; `--budget-per-tier 2` caps each attempt in dollars; anything after `--` goes to `claude`.
+It finds your test command (`package.json`, `go.mod`, `Cargo.toml`, pytest, Maven, Gradle, `make test`), or you give one with `--verify`. Then:
+
+1. **If your tests already pass**, which is normal for a new feature, Opus first writes a small failing test for the task. That test becomes the target, no model may edit it, and it arrives with the change. Read it first: it is what decided the work was done.
+2. **Haiku does the task** in a scratch copy with your installed dependencies. It may run your check, and no other command that needs permission.
+3. **If the check still fails**, Opus writes one read-only plan, having seen what failed. Sonnet carries it out, then Opus as a last resort. Each gets the failed change and the actual failures, not just the end of the log.
+4. The first change that passes is copied into your working tree. A failed attempt never touches it.
+
+An attempt that changes nothing, or edits an existing test, counts as a failure. The Opus test and plan are capped at $1 each. Once a repo has enough history, a model that keeps failing there is skipped. Options: `--no-plan`, `--plan-first`, `--no-test-first`, `--test-model sonnet`, `--tiers haiku,sonnet+opus` (Sonnet with an Opus advisor), `--budget-per-tier 2`, and `--copy .env.test` for ignored files your tests need. Anything after `--` goes to `claude`.
 
 **3. A cheaper model that asks Opus.** Claude Code's advisor tool lets a cheaper model consult Opus at hard decisions:
 
 ```bash
-node /path/to/ctx-holder/src/cli.mjs profile advised   # Sonnet does the work, Opus advises
-node /path/to/ctx-holder/src/cli.mjs profile frugal    # Haiku does the work, Opus advises, Haiku subagents
-node /path/to/ctx-holder/src/cli.mjs profile off       # back to your own settings
+ctx-holder profile advised   # Sonnet does the work, Opus advises
+ctx-holder profile frugal    # Haiku does the work, Opus advises, Haiku subagents
+ctx-holder profile off       # back to your own settings
 ```
 
 **4. With opusplan.** Claude Code's `opusplan` model answers with Opus in plan mode and Sonnet once you approve the plan. ctx-holder adapts to that:
@@ -136,11 +156,6 @@ node /path/to/ctx-holder/src/cli.mjs profile off       # back to your own settin
 - **Plans are kept.** An approved plan is saved as a project memory (`CTX_HOLDER_SAVE_PLANS=0` turns it off). It survives `/clear` and compaction, `recall` finds it, and new sessions are told it exists without it being pasted in.
 - **Is it paying off?** `cost` splits spend into planning and the rest, counts model switches and what their cache rewrites cost, and compares with all-Opus and all-Sonnet.
 - **A warning near 200k.** One user report says plan mode moves from Opus to Sonnet past 200k tokens of context ([#65512](https://github.com/anthropics/claude-code/issues/65512)). The status line warns from 160k when Opus is answering in what looks like an opusplan session.
-- **Opus plans, the cheapest model that passes builds.** `run` now asks Opus for a plan once, read-only, then gives it to Haiku, Sonnet and Opus in turn until your check passes (`--no-plan` to skip the plan):
-
-```bash
-node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" --verify "npm test"
-```
 
 **What the evidence says.** On 31 tasks where the same Claude Code version ran Opus 4.8, Sonnet 5 and Haiku 4.5, with provider-billed costs ([PointFive data](https://github.com/PointFiveLabs/ai-efficiency-benchmark)):
 
@@ -151,7 +166,7 @@ node /path/to/ctx-holder/src/cli.mjs run "fix the date parser bug in issue 42" -
 | Haiku only | 27 of 31 | 35% |
 | **Haiku, then Sonnet, then Opus, escalating when the task's check failed** | **31 of 31** | **41%** (95% interval 32% to 50%) |
 
-Repriced at today's 5.5 list prices, the cascade comes to about 10% of Opus 5.5. That assumes the 5.5 models use the same tokens and pass as often, which nobody has measured yet. These tasks were mostly easy (every model solved 87% or more), and the check was the benchmark's own judge; a weak test suite lets wrong answers through, so the cascade is only as good as your `--verify` command. Full method and caveats are in the [paper](docs/PAPER.md), section 7.
+Repriced at today's 5.5 list prices, the cascade comes to about 10% of Opus 5.5. That assumes the 5.5 models use the same tokens and pass as often, which nobody has measured yet. These tasks were mostly easy (every model solved 87% or more), and the check was the benchmark's own judge; a weak test suite lets wrong answers through, so the cascade is only as good as your `--verify` command. The table has no Opus plan or Opus-written test in it: a run that needs one costs more. Full method and caveats are in the [paper](docs/PAPER.md), section 7.
 
 ## See what you saved (costs no tokens)
 
@@ -221,11 +236,11 @@ All of this is in the [paper](docs/PAPER.md), sections 5.10–5.13 and 6.
 
 | | Read today | With the read guard |
 | --- | --- | --- |
-| Reads it changes (files of 6,000+ tokens) | | 32% of reads, holding 65% of read tokens |
-| Tokens for those reads, first view | 100% | **48%** |
-| Edited lines visible in the first view | 100% | 71% on average |
-| Tokens including follow-up reads of every hidden edited body | 100% | **51%** (0.8 extra reads per file) |
-| All file reads together | 100% | **68%** |
+| Reads it changes (files of 3,000+ tokens) | | 48% of reads, holding 80% of read tokens |
+| Tokens for those reads, first view | 100% | **47%** |
+| Edited lines visible in the first view | 100% | 66% on average |
+| Tokens including follow-up reads of every hidden edited body | 100% | **53%** (0.8 extra reads per file) |
+| All file reads together | 100% | **62%** |
 
 **Stopping early** (same 900 commits; each repo's setting chosen on the other five): instead of always filling 4,000 tokens, `context_for` stops when the next piece of code is worth too little per token. It kept the same share of edited code in context (59.5% against 59.9%, within noise) with **9% fewer tokens** on average, spending under 770 tokens on a tenth of tasks and over 6,800 on another tenth. Expanding the query with words from the top results (pseudo-relevance feedback) was also tested; it made ranking worse, so it isn't used. Details in the [paper](docs/PAPER.md), section 5.9.
 
@@ -256,7 +271,8 @@ ctx-holder also keeps long-term memory per project (the nearest git root), in SQ
 | `CTX_HOLDER_HARVEST` | off | `1` turns on automatic saving of decisions |
 | `CTX_HOLDER_HARVEST_MODEL` | `haiku` | Model used for that saving |
 | `CTX_HOLDER_READ_GUARD` | on | `0` leaves the Read tool alone |
-| `CTX_HOLDER_SKELETON_TOKENS` | 6000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
+| `CTX_HOLDER_POINTERS` | on | `0` stops adding likely files to requests that name none |
+| `CTX_HOLDER_SKELETON_TOKENS` | 3000 | Files this big or bigger get an outline on first read; `0` turns outlines off |
 | `CTX_HOLDER_DEDUPE_READS` | on | `0` sends unchanged re-reads in full |
 | `CTX_HOLDER_OUTPUT_GUARD` | on | `0` leaves command output as Claude Code shows it |
 | `CTX_HOLDER_OUTPUT_TOKENS` | 2000 | Command output above this many estimated tokens is shortened |

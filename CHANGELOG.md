@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.15.0 (2026-12-22)
+
+ctx-holder did very little in ordinary projects. In three small repos only 0 to 2 files were big enough for the outline to act on, and the features that save real money needed a terminal command the plugin never installed. This release fixes that.
+
+**New**
+
+- **Your request comes with the likely files.** When a request names no file, the prompt hook adds up to five, with matching functions, line numbers and tests (~100 tokens, no AI). On 900 commits the list held a needed file 90% of the time (78% with code names stripped from the wording). `/ctx-holder:status` reports how often Claude opened one. `CTX_HOLDER_POINTERS=0` turns it off. `bench/pointers.mjs`, paper section 5.16.
+- **`/ctx-holder:setup`** moves Claude Code's code search agent from Opus to Haiku, adds the status line and a `ctx-holder` terminal command. `ctx-holder setup --undo` removes them.
+- **`/ctx-holder:run <task>`** and **`/ctx-holder:cost`** work inside Claude Code.
+- **`run` finds your test command**, and when your tests already pass, Opus writes a failing test first. Before, a new feature could not be run at all without writing one yourself.
+
+- **`AGENTS.md` and `docs/ARCHITECTURE.md`** for coding agents and contributors: commands, rules, data flows, decisions and why. `test/docs.mjs` fails when they no longer match the code.
+
+**Fixed**
+
+- **`run` rejected correct work in any project with installed dependencies.** The scratch copy had no `node_modules` (or virtualenv), so the check failed whatever the model did, and all three models were paid for. Dependencies are now copied in, copy-on-write where the file system has it.
+- **Models in `run` could not run your tests.** They may now run the check, and only the check.
+- **Sonnet 5.6 was priced as Sonnet 5** ($3/$15 instead of $2/$10).
+- A change that passes but will not apply to your tree is now saved instead of lost, and a check that cannot start costs nothing.
+
+**Changed**
+
+- **Opus plans only after a cheaper model has failed** (`--plan-first` for the old order). 27 of the 31 tasks in the billed data needed no plan.
+- **The next model sees the failed change and its real failures**, wherever they were in the output, not the last 40 lines.
+- Files are outlined from 3,000 tokens instead of 6,000. All reads together on the benchmark: 62% of their tokens instead of 68%. The cost check still sends the whole file when an outline would not pay.
+- The session start shows one line and one tip instead of five lines.
+
 ## 0.14.0 (2026-12-15)
 
 - **Tips at the start of every session.** Below the "is on" line, three tips for getting the most from ctx-holder, shown to you only and costing no tokens. Tips for features you haven't used in this project come first, and the rest rotate. `/ctx-holder:tips` lists them all, with the ones you already use ticked. `CTX_HOLDER_TIPS=0` hides them.

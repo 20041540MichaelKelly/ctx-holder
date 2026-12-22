@@ -93,15 +93,16 @@ const ra = new FrugalContext(dir, { cacheDir }).contextFor('session token refres
 // opt-in automatic context in the prompt hook: added for a new task, not repeated for the same one, off by default
 {
   const hookEnv = (extra) => ({ ...process.env, CTX_HOLDER_INDEX_DIR: cacheDir, CTX_HOLDER_DB: join(cacheDir, 'm.db'), CLAUDE_PROJECT_DIR: dir, ...extra });
-  const prompt = (p, extra) => execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
-    { input: JSON.stringify({ session_id: 'P1', cwd: dir, prompt: p }), env: hookEnv(extra) }).toString();
+  const context = (t) => (t ? JSON.parse(t).hookSpecificOutput.additionalContext : '');
+  const prompt = (p, extra) => context(execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
+    { input: JSON.stringify({ session_id: 'P1', cwd: dir, prompt: p }), env: hookEnv(extra) }).toString());
   assert.doesNotMatch(prompt('session token refresh fails after expiry', {}), /code-context/, 'off by default');
   const first = prompt('session token refresh fails after expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' });
   assert.match(first, /<code-context[\s\S]*refreshSession/);
   assert.doesNotMatch(prompt('refreshSession still fails after token expiry', { CTX_HOLDER_AUTO_CONTEXT: '1' }), /code-context/, 'same task: not repeated');
   // planning: a one-time pointer to context_for, and with CTX_HOLDER_AUTO_CONTEXT=plan a signatures-only map
-  const plan = (sid, p, extra) => execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
-    { input: JSON.stringify({ session_id: sid, cwd: dir, prompt: p, permission_mode: 'plan' }), env: hookEnv(extra) }).toString();
+  const plan = (sid, p, extra) => context(execFileSync(process.execPath, ['--no-warnings', new URL('../hooks/user-prompt-submit.mjs', import.meta.url).pathname],
+    { input: JSON.stringify({ session_id: sid, cwd: dir, prompt: p, permission_mode: 'plan' }), env: hookEnv(extra) }).toString());
   assert.match(plan('PL1', 'plan a fix for session token refresh', {}), /call the context_for tool/);
   assert.doesNotMatch(plan('PL1', 'plan the token refresh fix in more detail', {}), /call the context_for tool/, 'once per session');
   assert.doesNotMatch(prompt('session token refresh fails after expiry', {}), /call the context_for tool/, 'not outside plan mode');

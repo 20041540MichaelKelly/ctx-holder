@@ -3,17 +3,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { exploreNeedsSetup } from '../scripts/setup.mjs';
 
 export const TIPS = [
-  { id: 'name-code', text: 'Name files or functions in your request (e.g. "refreshToken in src/auth.ts"): on the benchmark that put the right file in the top 5 for 85% of tasks instead of 70%.' },
-  { id: 'context-for', text: 'Before a change, ask: "use context_for to find the code for <task>". It returns outlines plus only the matching code, instead of whole files.', unused: (u) => !u.kinds.has('context') },
-  { id: 'opusplan', text: 'For bigger changes: /model opusplan, then Shift+Tab into plan mode. Opus plans, Sonnet builds, and ctx-holder adds a map of the likely files.', unused: (u) => u.model !== 'opusplan' },
-  { id: 'clear', text: 'Start a new task with /clear, and /compact a long session before approving a plan: every turn re-reads everything still in context.' },
-  { id: 'statusline', text: '/ctx-holder:statusline shows what ctx-holder saved in your status bar (runs locally, no tokens).', unused: (u) => !u.statusline },
-  { id: 'cascade', text: 'For a fix your tests can check: ctx-holder run "<task>" --verify "<test command>". Opus plans once, then Haiku, Sonnet and Opus try in turn until the test passes.', unused: (u) => !u.cascade },
-  { id: 'cost', text: 'ctx-holder cost --days 7 shows where your money went (cache, output, tools, model switches), from local logs.' },
-  { id: 'status', text: '/ctx-holder:status checks the install and lists what ctx-holder did this week.' },
-  { id: 'quiet', text: 'Long test, build, find and grep output is shortened automatically, with the full text kept in a file Claude can open.' },
+  { id: 'setup', text: 'Run /ctx-holder:setup once: Claude Code\'s code search runs on Opus, and this moves it to Haiku.', unused: (u) => !u.explore },
+  { id: 'cascade', text: '/ctx-holder:run <task> gives a task to Haiku first. Your tests decide, and Sonnet or Opus step in only if it fails.', unused: (u) => !u.cascade },
+  { id: 'opusplan', text: 'For bigger changes your tests can\'t check: /model opusplan, then Shift+Tab into plan mode. Opus plans, Sonnet builds.', unused: (u) => u.model !== 'opusplan' },
+  { id: 'clear', text: '/clear between unrelated tasks: every call re-reads everything still in the conversation.' },
+  { id: 'compact', text: 'Taking a break from a long session? /compact before you go. Once the cache expires it costs several times more.' },
+  { id: 'cost', text: '/ctx-holder:cost shows where your spending went this week, from local logs.' },
+  { id: 'name-code', text: 'Name files or functions when you know them. When you don\'t, ctx-holder points Claude at the likely ones.' },
+  { id: 'status', text: '/ctx-holder:status shows what ctx-holder did this week and whether its pointers were right.' },
 ];
 
 /** What this user has already used, from the store and Claude Code settings. */
@@ -23,11 +23,11 @@ export function usage(store, env = process.env) {
   try { settings = JSON.parse(readFileSync(join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json'), 'utf8')); } catch { /* none */ }
   let cascade = false;
   try { cascade = !!store.db.prepare('SELECT 1 FROM cascade_runs LIMIT 1').get(); } catch { /* no table yet */ }
-  return { kinds, model: env.ANTHROPIC_MODEL || settings.model || '', statusline: /ctx-holder/.test(JSON.stringify(settings.statusLine || '')), cascade };
+  return { kinds, model: env.ANTHROPIC_MODEL || settings.model || '', statusline: /ctx-holder/.test(JSON.stringify(settings.statusLine || '')), cascade, explore: !exploreNeedsSetup(store.project) };
 }
 
-/** n tips for this session: unused features first, then a rotation that moves on each session. */
-export function pickTips(u, session = 0, n = 3) {
+/** n tips for a session: unused features first, then a rotation that moves on each session. */
+export function pickTips(u, session = 0, n = 1) {
   const fresh = TIPS.filter((t) => t.unused?.(u));
   const rest = TIPS.filter((t) => !fresh.includes(t));
   const rot = rest.length ? rest.map((_, i) => rest[(i + session) % rest.length]) : [];

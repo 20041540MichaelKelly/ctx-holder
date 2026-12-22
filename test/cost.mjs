@@ -14,6 +14,10 @@ const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude
 // --- pricing
 assert.equal(priceKey('claude-opus-5-5-20261001'), 'opus-5-5');
 assert.equal(priceKey('claude-sonnet-5'), 'sonnet-5');
+for (const [id, inp, out, read] of [['claude-opus-5-6', 4, 20, 0.2], ['claude-sonnet-5-6', 2, 10, 0.1], ['claude-haiku-5-5', 0.1, 0.5, 0.01]]) {
+  const { priceOf } = await import('../src/pricing.mjs');
+  assert.deepEqual([priceOf(id).in, priceOf(id).out, priceOf(id).read], [inp, out, read], id);
+}
 assert.equal(priceKey('haiku'), 'haiku-5-5');
 const c = callCost('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 });
 assert.equal(c.total, 4 + 20 + 5 + 0.2);
@@ -155,23 +159,31 @@ assert.equal(run2({ haiku: 'good' }, { allowPassingCheck: true }).stopped, undef
 {
   writeFileSync(join(repo, 'answer.txt'), 'old\n');
   const log = join(home, 'prompts.jsonl'); process.env.FAKE_PROMPTS = log;
-  const g3 = run2({ haiku: 'nothing', sonnet: 'good' }, { plan: 'opus' });
+  const g3 = run2({ haiku: 'nothing', sonnet: 'good' }, { plan: 'opus', planWhen: 'first' });
   delete process.env.FAKE_PROMPTS;
   const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(calls.map((c) => [c.model, c.mode]), [['opus', 'plan'], ['haiku', 'acceptEdits'], ['sonnet', 'acceptEdits']]);
   assert.ok(calls.slice(1).every((c) => c.prompt.includes('PLAN: put 42 in answer.txt')), 'every tier gets the plan');
   assert.equal(g3.ok, true); assert.equal(g3.winner, 'sonnet');
   assert.ok(Math.abs(g3.planUsd - 0.1) < 1e-9 && Math.abs(g3.totalUsd - 0.2) < 1e-9, 'plan cost counted');
-  // from the command line the Opus plan is on by default; --no-plan, or Opus as the first tier, skips it
-  const viaCli = (...extra) => {
+  // the default: nobody plans until a cheaper model has failed, and the planner sees that failure
+  const seq = (plan, ...extra) => {
     writeFileSync(join(repo, 'answer.txt'), 'old\n'); rmSync(log, { force: true });
-    spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'run', 'put 42 in answer.txt', '--verify', 'sh test/answer.test.sh', '--no-adaptive', ...extra],
-      { cwd: repo, env: { ...env, CTX_HOLDER_CLAUDE_BIN: fake2, FAKE_PLAN: JSON.stringify({ haiku: 'good', opus: 'good' }), FAKE_PROMPTS: log }, encoding: 'utf8' });
-    return readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).mode);
+    const r = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.mjs'), 'run', 'put 42 in answer.txt', '--verify', 'sh test/answer.test.sh', '--no-adaptive', ...extra],
+      { cwd: repo, env: { ...env, CTX_HOLDER_CLAUDE_BIN: fake2, FAKE_PLAN: JSON.stringify(plan), FAKE_PROMPTS: log }, encoding: 'utf8' });
+    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    return { calls, order: calls.map((c) => c.model + ':' + c.mode), out: r.stdout };
   };
-  assert.deepEqual(viaCli(), ['plan', 'acceptEdits'], 'plans first by default');
-  assert.deepEqual(viaCli('--no-plan'), ['acceptEdits']);
-  assert.deepEqual(viaCli('--tiers', 'opus'), ['acceptEdits'], 'no separate plan when Opus does the work anyway');
+  assert.deepEqual(seq({ haiku: 'good' }).order, ['haiku:acceptEdits'], 'no Opus call when Haiku passes');
+  const late = seq({ haiku: 'nothing', sonnet: 'good' });
+  assert.deepEqual(late.order, ['haiku:acceptEdits', 'opus:plan', 'sonnet:acceptEdits']);
+  assert.match(late.calls[1].prompt, /already tried this and failed \(made no changes\)/);
+  assert.match(late.calls[2].prompt, /PLAN: put 42/);
+  assert.match(late.out, /plan \$0\.100, haiku \$0\.050, sonnet \$0\.050/);
+  assert.deepEqual(seq({ haiku: 'nothing', sonnet: 'nothing', opus: 'good' }).order, ['haiku:acceptEdits', 'opus:plan', 'sonnet:acceptEdits', 'opus:acceptEdits'], 'one plan only');
+  assert.deepEqual(seq({ haiku: 'nothing', opus: 'good' }, '--tiers', 'haiku,opus').order, ['haiku:acceptEdits', 'opus:acceptEdits'], 'no plan for the planner itself');
+  assert.deepEqual(seq({ haiku: 'good' }, '--plan-first').order, ['opus:plan', 'haiku:acceptEdits']);
+  assert.deepEqual(seq({ haiku: 'nothing', sonnet: 'good' }, '--no-plan').order, ['haiku:acceptEdits', 'sonnet:acceptEdits']);
 }
 
 // --- adaptive start: a tier that keeps failing gets skipped once it is cheaper to start higher

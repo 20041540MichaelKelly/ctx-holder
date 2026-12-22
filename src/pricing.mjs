@@ -1,10 +1,10 @@
 // Claude API prices in USD per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
-// (checked 5 December 2026). Override the whole table with CTX_HOLDER_PRICES=/path/to/prices.json.
+// (checked 21 December 2026). Override the whole table with CTX_HOLDER_PRICES=/path/to/prices.json.
 // in: base input · out: output · w5m / w1h: cache writes · read: cache hits and refreshes
 // longCtx: Haiku 5.5 charges a higher rate per request whose prompt is over 100,000 tokens.
 import { readFileSync } from 'node:fs';
 
-export const PRICES_CHECKED = '2026-12-05';
+export const PRICES_CHECKED = '2026-12-21';
 
 const TABLE = {
   'fable-5':   { in: 8, out: 40, w5m: 10, w1h: 16, read: 0.2 },
@@ -32,9 +32,9 @@ export function priceKey(model) {
   const m = String(model || '').toLowerCase();
   if (ALIASES[m]) return ALIASES[m];
   if (/fable|mythos/.test(m)) return 'fable-5';
-  if (/opus-5/.test(m)) return 'opus-5-5';
+  if (/opus-5/.test(m)) return 'opus-5-5'; // Opus 5.6 costs the same as 5.5
   if (/opus/.test(m)) return 'opus-4';
-  if (/sonnet-5-5/.test(m)) return 'sonnet-5-5';
+  if (/sonnet-5-[5-9]/.test(m)) return 'sonnet-5-5'; // Sonnet 5.6 costs the same as 5.5
   if (/sonnet-5/.test(m)) return 'sonnet-5';
   if (/sonnet/.test(m)) return 'sonnet-4';
   if (/haiku-5/.test(m)) return 'haiku-5-5';
