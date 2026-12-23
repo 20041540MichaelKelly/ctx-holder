@@ -1,6 +1,6 @@
 {
   "name": "ctx-holder",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Spend fewer tokens in Claude Code: model-free context selection (BM25F, git history, import graph, skeletons, knapsack) plus long-term project memory. MCP server + hooks, zero dependencies.",
   "type": "module",
   "engines": {
@@ -26,6 +26,7 @@
     "bench:wording": "node --no-warnings bench/vague.mjs && node --no-warnings bench/vague.mjs --report",
     "bench:auto": "node --no-warnings bench/auto.mjs && node --no-warnings bench/auto.mjs --report",
     "bench:chunks": "node --no-warnings bench/chunks.mjs && node --no-warnings bench/chunks.mjs --report",
+    "bench:startup": "node --no-warnings bench/startup.mjs",
     "bench:calibrate": "node --no-warnings bench/calibrate-aeb.mjs",
     "bench:adaptive": "node --no-warnings bench/adaptive.mjs && node --no-warnings bench/adaptive-report.mjs",
     "bench:crossrepo": "node --no-warnings --max-old-space-size=10000 bench/crossrepo.mjs && node --no-warnings bench/crossrepo-report.mjs 1"

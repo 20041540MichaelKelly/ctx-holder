@@ -7,8 +7,9 @@ import { exploreNeedsSetup } from '../scripts/setup.mjs';
 
 export const TIPS = [
   { id: 'setup', text: 'Run /ctx-holder:setup once: Claude Code\'s code search runs on Opus, and this moves it to Haiku.', unused: (u) => !u.explore },
-  { id: 'cascade', text: '/ctx-holder:run <task> gives a task to Haiku first. Your tests decide, and Sonnet or Opus step in only if it fails.', unused: (u) => !u.cascade },
+  { id: 'cascade', text: 'For a task your tests can check, open a terminal and type: ctx-holder run "<task>". Haiku tries first, and Opus steps in only if your tests fail.', unused: (u) => !u.cascade },
   { id: 'opusplan', text: 'For bigger changes your tests can\'t check: /model opusplan, then Shift+Tab into plan mode. Opus plans, Sonnet builds.', unused: (u) => u.model !== 'opusplan' },
+  { id: 'effort', text: 'On Opus, try /effort low for routine work and go up only when it gets something wrong. Changing effort keeps the cache on Opus 5.5 and later.' },
   { id: 'clear', text: '/clear between unrelated tasks: every call re-reads everything still in the conversation.' },
   { id: 'compact', text: 'Taking a break from a long session? /compact before you go. Once the cache expires it costs several times more.' },
   { id: 'cost', text: '/ctx-holder:cost shows where your spending went this week, from local logs.' },

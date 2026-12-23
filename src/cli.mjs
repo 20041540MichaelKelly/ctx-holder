@@ -25,12 +25,13 @@ Context (no AI involved):
 Cost (reads your transcripts locally; costs no tokens):
   ctx-holder cost [--days 7] [--all] [--session <id>] [--json]
                                      where your Claude Code money went, and the same tokens at Sonnet/Haiku prices
-  ctx-holder run "<task>" [--verify "<check>"] [--tiers haiku,sonnet,opus] [--budget-per-tier 2]
-                                     Haiku tries in a scratch copy, your tests decide, and Sonnet or Opus step in only if it fails.
-                                     Finds your test command itself. If the tests already pass, Opus first writes one that fails
-                                     until the task is done. Opus plans only after a failure.
-                                     (--no-plan, --plan-first, --no-test-first, --test-model sonnet, --copy .env.test,
-                                     --allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
+  ctx-holder run "<task>" [--verify "<check>"] [--tiers haiku,opus:low,opus:high] [--budget-per-tier 2]
+                                     Haiku tries in a scratch copy and your tests decide. If it fails, Opus tries at low
+                                     effort, then at high. Finds your test command itself. If the tests already pass, Opus
+                                     first writes one that fails until the task is done. Cheapest from a terminal: starting
+                                     it from a Claude Code chat also spends that chat's model.
+                                     (--plan opus, --plan-first, --no-test-first, --test-model opus:low, --copy .env.test,
+                                     --all-tools, --allow-passing-check, --allow-test-edits, --no-adaptive, -- <claude args>)
   ctx-holder profile advised|frugal|off [--dry-run]
                                      advised: Sonnet + Opus advisor · frugal: Haiku + Opus advisor, Haiku subagents
 
@@ -129,7 +130,7 @@ async function main() {
       return;
     }
     case 'run': {
-      const { runCascade, detectCheck } = await import('./cascade.mjs');
+      const { runCascade, detectCheck, DEFAULT_TIERS } = await import('./cascade.mjs');
       const { Store } = await import('./store.mjs');
       const dd = argv.indexOf('--');
       const extraArgs = dd >= 0 ? argv.slice(dd + 1) : [];
@@ -148,18 +149,21 @@ async function main() {
       }
       const store = new Store();
       const history = own.includes('--no-adaptive') ? null : store.cascadeHistory();
-      const tiers = fl('--tiers', 'haiku,sonnet,opus');
+      const tiers = fl('--tiers', DEFAULT_TIERS);
       const r = runCascade({ task, verify, tiers, budgetPerTier: fl('--budget-per-tier', null),
         extraArgs, dryRun: own.includes('--dry-run'), carry: !own.includes('--no-carry'), history,
         allowPassingCheck: own.includes('--allow-passing-check'), allowTestEdits: own.includes('--allow-test-edits'),
-        // Opus plans only once a cheaper model has failed (--plan-first: before anything else; --no-plan: never)
-        plan: own.includes('--no-plan') ? null : ((p) => (/^opus/.test(tiers) && p === 'opus' ? null : p))(fl('--plan', 'opus')),
+        // No separate plan unless asked for: an Opus attempt at low effort costs about as much as a plan
+        // and can finish the job. --plan <model>: after a failure; --plan-first: before anything else.
+        plan: own.includes('--no-plan') ? null : fl('--plan', own.includes('--plan-first') ? 'opus' : null),
         planWhen: own.includes('--plan-first') ? 'first' : 'after-failure',
         // Tests already pass: Opus writes a failing one first (--no-test-first: stop instead)
         testModel: own.includes('--no-test-first') ? null : fl('--test-model', 'opus'),
         copy: (fl('--copy', '') || '').split(',').map((x) => x.trim()).filter(Boolean),
+        ...(own.includes('--all-tools') ? { lean: false } : {}),
         log: (m) => console.error(m) });
-      if (r.attempts?.length) store.recordCascade(r.attempts);
+      // An attempt that never started says nothing about the model, so it stays out of the history.
+      if (r.attempts?.length) store.recordCascade(r.attempts.filter((a) => a.ran));
       store.close();
       if (r.skipped?.length) console.error(`Skipped ${r.skipped.join(', ')}: in this repo it has failed often enough that starting higher is cheaper on average (--no-adaptive to always start at the bottom).`);
       if (r.dryRun) { console.log(`Would check with \`${verify}\` and try ${r.tiers.map((t) => t.label).join(' → ')} on a snapshot of your working tree${r.deps.length ? `, with ${r.deps.slice(0, 4).join(', ')} copied in` : ''}.`); return; }

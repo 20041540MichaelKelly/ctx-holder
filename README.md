@@ -41,7 +41,7 @@ Restart Claude Code. That's it: no API keys, no `CLAUDE.md` edits, no settings t
 
 ### Is it working?
 
-Each new session starts with `ctx-holder 0.15.0 is on` and one tip, shown to you only. **Run `/ctx-holder:setup` once** (see [Start here](#start-here)). After that you should see, in normal use:
+Each new session starts with `ctx-holder 0.16.0 is on` and one tip, shown to you only. **Run `/ctx-holder:setup` once** (see [Start here](#start-here)). After that you should see, in normal use:
 
 - `ctx-holder: pointed Claude at src/auth/session.ts and 3 more` when a request names no file,
 - a "saved" line when a file of about 3,000 tokens or more is shown as an outline, an unchanged file is re-read, or long command output is shortened.
@@ -74,12 +74,12 @@ Undo it with `node scripts/uninstall.mjs`. Use either the plugin or the manual i
 
 ## Start here
 
-Three commands, typed in Claude Code:
+Three commands. Type the ones with a `/` in Claude Code:
 
 | | |
 | --- | --- |
 | `/ctx-holder:setup` | Once. Claude Code's built-in code search agent runs on Opus with a subscription or API key; this moves it to Haiku (`~/.claude/agents/Explore.md`). Also adds the status line and a `ctx-holder` terminal command. An Explore agent you already have is left alone. `ctx-holder setup --undo` removes all of it. |
-| `/ctx-holder:run <task>` | Gives the task to Haiku in a scratch copy. Your tests decide, and Sonnet or Opus step in only if it fails. |
+| `ctx-holder run "<task>"` in a terminal | Gives the task to Haiku in a scratch copy. Your tests decide, and Opus steps in only if they fail. `/ctx-holder:run <task>` works in Claude Code too, but also spends the chat's own model. |
 | `/ctx-holder:cost` | Where your spending went this week, from local logs. |
 
 Everything below happens by itself.
@@ -126,20 +126,26 @@ ctx-holder cost --days 7
 
 It splits the bill into cache writes, cache reads, output and input, shows subagents and the fixed start-up cost of each session, ranks tools by what their results cost (a result is paid once when written and again on every later turn), and reprices the same tokens at Sonnet and Haiku prices.
 
-**2. Cheapest model first, your tests decide.** `/ctx-holder:run <task>` in Claude Code, or in a terminal:
+**2. Cheapest model first, your tests decide.** In a terminal, in your project:
 
 ```bash
 ctx-holder run "fix the date parser bug in issue 42"
 ```
 
+`/ctx-holder:run <task>` does the same from inside Claude Code, but **the terminal is cheaper**: a chat spends its own model on starting the run and reporting back, and opening a new Opus chat just for this can cost far more than the Haiku attempt itself. (`/ctx-holder:setup` adds the terminal command.)
+
 It finds your test command (`package.json`, `go.mod`, `Cargo.toml`, pytest, Maven, Gradle, `make test`), or you give one with `--verify`. Then:
 
 1. **If your tests already pass**, which is normal for a new feature, Opus first writes a small failing test for the task. That test becomes the target, no model may edit it, and it arrives with the change. Read it first: it is what decided the work was done.
 2. **Haiku does the task** in a scratch copy with your installed dependencies. It may run your check, and no other command that needs permission.
-3. **If the check still fails**, Opus writes one read-only plan, having seen what failed. Sonnet carries it out, then Opus as a last resort. Each gets the failed change and the actual failures, not just the end of the log.
+3. **If the check still fails**, Opus tries at low effort, and if that fails too, at high effort. Each gets the failed change and the actual failures, not just the end of the log.
 4. The first change that passes is copied into your working tree. A failed attempt never touches it.
 
-An attempt that changes nothing, or edits an existing test, counts as a failure. The Opus test and plan are capped at $1 each. Once a repo has enough history, a model that keeps failing there is skipped. Options: `--no-plan`, `--plan-first`, `--no-test-first`, `--test-model sonnet`, `--tiers haiku,sonnet+opus` (Sonnet with an Opus advisor), `--budget-per-tier 2`, and `--copy .env.test` for ignored files your tests need. Anything after `--` goes to `claude`.
+An attempt that changes nothing, or edits an existing test, counts as a failure. Once a repo has enough history, a step that keeps failing there is skipped. Attempts start lean: they get the tools a coding task needs instead of Claude Code's full set, which cuts the first prompt from about 53,000 characters to 26,000 for Haiku (`--all-tools` brings the rest back). They also use the five-minute prompt cache, which costs less to write than the one-hour cache a subscription uses by default.
+
+Options: `--tiers haiku,sonnet,opus:high` sets your own order (`model:effort`, or `sonnet+opus` for Sonnet with an Opus advisor), `--test-model opus:low`, `--no-test-first`, `--plan opus` (a read-only plan after the first failure), `--plan-first`, `--budget-per-tier 2`, and `--copy .env.test` for ignored files your tests need. The test and the plan are capped at $1 each unless you set a budget. Anything after `--` goes to `claude`.
+
+**Why raise effort before anything else?** In [Anthropic's tests](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) of Opus 5.5 on SWE-bench Pro, running at low effort and repeating only the failures at high solved about 97% of tasks for about $0.17 each. The default effort solved 92.8% for $0.21, and high effort 95.3% for $0.29. They did not test starting on Haiku, so that first step is this project's own bet, supported by the older data below.
 
 **3. A cheaper model that asks Opus.** Claude Code's advisor tool lets a cheaper model consult Opus at hard decisions:
 
@@ -166,7 +172,7 @@ ctx-holder profile off       # back to your own settings
 | Haiku only | 27 of 31 | 35% |
 | **Haiku, then Sonnet, then Opus, escalating when the task's check failed** | **31 of 31** | **41%** (95% interval 32% to 50%) |
 
-Repriced at today's 5.5 list prices, the cascade comes to about 10% of Opus 5.5. That assumes the 5.5 models use the same tokens and pass as often, which nobody has measured yet. These tasks were mostly easy (every model solved 87% or more), and the check was the benchmark's own judge; a weak test suite lets wrong answers through, so the cascade is only as good as your `--verify` command. The table has no Opus plan or Opus-written test in it: a run that needs one costs more. Full method and caveats are in the [paper](docs/PAPER.md), section 7.
+Repriced at today's 5.5 list prices, the cascade comes to about 10% of Opus 5.5. That assumes the 5.5 models use the same tokens and pass as often, which nobody has measured yet. These tasks were mostly easy (every model solved 87% or more), and the check was the benchmark's own judge; a weak test suite lets wrong answers through, so the cascade is only as good as your `--verify` command. The table has no Opus-written test in it: a run that needs one costs more. It also shows the order `run` used before 0.16. Going straight from Haiku to Opus, as it does now, solved the same 31 for 44% in this data, with Opus at high effort; low effort has not been measured there. Full method and caveats are in the [paper](docs/PAPER.md), section 7.
 
 ## See what you saved (costs no tokens)
 
@@ -318,7 +324,7 @@ node src/cli.mjs doctor                             # checks Node, git and Claud
 Everything above counts tokens offline. Whether ctx-holder makes a real Claude Code session cheaper, without solving fewer tasks, needs paid runs, and it hasn't been measured yet. `bench/agent/ab.mjs` does it on your own API key:
 
 - **144 real bug fixes** (106 from click, 26 from jinja, 6 from requests, 3 each from flask and markupsafe; `--limit` mixes repos evenly). In each one, the commit's new tests fail on the code before the fix and pass after it (the SWE-bench recipe), checked again on your machine before anything is spent.
-- **Arms, same prompt:** plain Claude Code; Claude Code with ctx-holder (`ctx`); the same with automatic first-prompt context (`auto`); `opusplan` with and without ctx-holder (`opusplan`, `opusplan-ctx`: Claude Code turns plan approval off in headless runs, so the plan is made in one run and built in a resumed run of the same session); and, for the model cascade, Opus told which test must pass (`opus-check`) against `ctx-holder run` trying Haiku, then Sonnet, then Opus (`cascade`), and the same after one Opus plan (`plan-cascade`). Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
+- **Arms, same prompt:** plain Claude Code; Claude Code with ctx-holder (`ctx`); the same with automatic first-prompt context (`auto`); `opusplan` with and without ctx-holder (`opusplan`, `opusplan-ctx`: Claude Code turns plan approval off in headless runs, so the plan is made in one run and built in a resumed run of the same session); and, for the model cascade, Opus told which test must pass (`opus-check`) against `ctx-holder run` in its default order (`cascade`), and the same after one Opus plan (`plan-cascade`). Each run gets a fresh clone (history up to the bug, nothing after) and an empty Claude Code config, so your own settings and plugins play no part.
 - **Realistic wording:** `--prompt issue` uses the GitHub issue the fix closed instead of the commit message, where one is linked.
 - **Scored by the hidden tests**, priced from the API's own usage numbers, compared task by task with confidence intervals.
 

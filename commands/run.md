@@ -1,5 +1,5 @@
 ---
-description: Do a task on the cheapest model your tests accept (Haiku first, then Sonnet, then Opus)
+description: Do a task on the cheapest model your tests accept (Haiku first, then Opus). Cheaper from a terminal
 argument-hint: <task>
 allowed-tools: Bash(node:*)
 disable-model-invocation: true

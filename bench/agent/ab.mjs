@@ -35,8 +35,9 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rea
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { git, archive, cloneAt, overlay, testOutcomes } from './lib.mjs';
+import { git, archive, cloneAt, overlay, testOutcomes, parseRunOutput } from './lib.mjs';
 import { analyzeSession, encodeProject } from '../../src/costs.mjs';
+import { DEFAULT_TIERS } from '../../src/cascade.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
@@ -170,7 +171,7 @@ async function runOne(t, arm, rep) {
     Object.assign(env, { ANTHROPIC_BASE_URL: mock.url, ANTHROPIC_API_KEY: 'sk-ant-mock' });
   }
   const perms = has('--bypass') ? ['--permission-mode', 'bypassPermissions'] : ['--allowedTools', [...ALLOWED, ...(PLUGIN_ARMS.has(arm) ? ALLOWED_CTX : [])].join(',')];
-  const model = arm === 'opus-check' ? 'opus' : arm.endsWith('cascade') ? 'haiku,sonnet,opus' : OPUSPLAN_ARMS.has(arm) ? 'opusplan' : MODEL;
+  const model = arm === 'opus-check' ? 'opus' : arm.endsWith('cascade') ? DEFAULT_TIERS : OPUSPLAN_ARMS.has(arm) ? 'opusplan' : MODEL;
   const plugin = PLUGIN_ARMS.has(arm) ? ['--plugin-dir', ROOT] : [];
   const execClaude = (cmdArgs) => new Promise((res) => {
     const p = spawn(CLAUDE, cmdArgs, { cwd: repo, env });
@@ -196,7 +197,7 @@ async function runOne(t, arm, rep) {
     Object.assign(env, { CTX_HOLDER_DB: join(ws, 'ctx.db'), CTX_HOLDER_CLAUDE_BIN: CLAUDE });
     cmd = process.execPath;
     args = [join(ROOT, 'src', 'cli.mjs'), 'run', CHECK_PROMPT(t), '--verify', checkCmd(t), '--tiers', model, '--no-adaptive',
-      '--budget-per-tier', String(RUN_USD), ...(arm === 'plan-cascade' ? ['--plan', 'opus'] : ['--no-plan']), '--', ...perms];
+      '--budget-per-tier', String(RUN_USD), ...(arm === 'plan-cascade' ? ['--plan-first'] : ['--no-plan']), '--', ...perms];
   } else {
     cmd = CLAUDE;
     args = ['-p', CHECK_ARMS.has(arm) ? CHECK_PROMPT(t) : PROMPT(t), '--model', model, '--output-format', 'json', '--max-budget-usd', String(RUN_USD),
@@ -213,9 +214,9 @@ async function runOne(t, arm, rep) {
   const wall = opusplanRun ? opusplanRun.wall : Date.now() - t0;
   let cc = {};
   if (opusplanRun) cc = opusplanRun.cc;
-  else if (arm.endsWith('cascade')) { // "Done on sonnet for $0.123 over 2 attempt(s)." or "No tier passed. Spent $0.456 ..."
-    const m = out.so.match(/(?:for|Spent) \$([\d.]+) over (\d+) attempt/);
-    cc = { total_cost_usd: m ? Number(m[1]) : null, num_turns: null, attempts: m ? Number(m[2]) : null, winner: (out.so.match(/Done on (\S+)/) || [])[1] || null, is_error: !m };
+  else if (arm.endsWith('cascade')) {
+    const m = parseRunOutput(out.so);
+    cc = { total_cost_usd: m?.usd ?? null, num_turns: null, attempts: m?.attempts ?? null, planUsd: m?.planUsd ?? null, winner: m?.winner ?? null, is_error: !m };
   } else { try { cc = JSON.parse(out.so.trim().split('\n').pop()); } catch { /* killed or crashed */ } }
   // The same session priced from its transcript, per call, as a cross-check of Claude Code's total
   let tr = null;
