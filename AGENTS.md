@@ -24,7 +24,7 @@ This file loads in every session, so keep it short. Details, data flows and the 
 | `src/cli.mjs` | The `ctx-holder` command |
 | `src/frugal/` | Indexing, ranking and packing code |
 | `src/pointers.mjs` `src/readguard.mjs` `src/outputguard.mjs` | Likely files for a prompt; outlines of big files; shortened command output |
-| `src/cascade.mjs` | `run`: Haiku first, your tests decide, then Sonnet and Opus |
+| `src/cascade.mjs` | `run`: Haiku first, your tests decide, then Opus at low and at high effort |
 | `src/costs.mjs` `src/pricing.mjs` | Cost report from local transcripts; model prices |
 | `src/store.mjs` | SQLite: memories, savings, per-session state |
 | `bench/` | Benchmarks. `bench/results/` is the source of every number in the docs |

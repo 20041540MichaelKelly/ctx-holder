@@ -1,0 +1,41 @@
+{
+ "claudeCode": "2.1.357",
+ "models": {
+  "haiku": {
+   "full": {
+    "chars": 52962,
+    "tools": 12,
+    "mcpDefinitions": 0
+   },
+   "lean": {
+    "chars": 26151,
+    "tools": 8,
+    "mcpDefinitions": 0
+   },
+   "noSearch": {
+    "chars": 26506,
+    "tools": 13,
+    "mcpDefinitions": 6
+   },
+   "leanShare": 0.494
+  },
+  "opus": {
+   "full": {
+    "chars": 50113,
+    "tools": 12,
+    "mcpDefinitions": 0
+   },
+   "lean": {
+    "chars": 23523,
+    "tools": 8,
+    "mcpDefinitions": 0
+   },
+   "noSearch": {
+    "chars": 23878,
+    "tools": 13,
+    "mcpDefinitions": 6
+   },
+   "leanShare": 0.469
+  }
+ }
+}

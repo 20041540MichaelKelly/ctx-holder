@@ -197,4 +197,27 @@ async function session(script, cliArgs, { cwd = proj, extra = {}, cmd = claude, 
   assert.match(answers[2], /permission|approval|denied/i, 'and nothing else: ' + answers[2]);
   assert.equal(ge('status', '--porcelain', '-uall').trim(), '?? mul.js\n?? test/mul.test.js', 'the change and its test land in your tree');
 }
+// Escalation with the real CLI: Haiku fails, then Opus at low effort, then at high. The API gets the
+// effort, the short tool list and the five-minute cache, even where one hour was asked for.
+{
+  const app = join(home, 'app2'); mkdirSync(join(app, 'test'), { recursive: true });
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'app2', scripts: { test: 'node --test' } }));
+  writeFileSync(join(app, 'test', 'neg.test.js'), "require('node:test')('neg', () => require('assert').equal(require('../neg')(2), -2))\n");
+  const ge = (...a) => execFileSync('git', ['-C', app, ...a], { stdio: 'pipe' }).toString();
+  ge('init', '-q'); ge('config', 'user.email', 'e@e'); ge('config', 'user.name', 'e'); ge('add', '.'); ge('commit', '-qm', 'init');
+  const here = (b) => /(?:\/[\w.-]+)+\/ctx-cascade-\w+/.exec(JSON.stringify(b))[0];
+  const write = (content) => ({ tool: 'Write', input: (b) => ({ file_path: join(here(b), 'neg.js'), content }) });
+  const r = await session([write('module.exports = (a) => a\n'), { text: 'done' }, write('module.exports = () => 0\n'), { text: 'done' }, write('module.exports = (a) => -a\n'), { text: 'done' }],
+    ['--no-warnings', join(root, 'src/cli.mjs'), 'run', 'add neg(a)', '--no-adaptive'], { cwd: app, extra: { ENABLE_PROMPT_CACHING_1H: '1', CLAUDE_CODE_EFFORT_LEVEL: 'max' }, cmd: process.execPath, plugin: false });
+  assert.equal(r.code, 0, r.so); assert.match(r.so, /Done on opus:high for/);
+  assert.deepEqual(r.reqs.map((q) => /haiku|opus/.exec(q.model)[0] + ':' + q.output_config?.effort), ['haiku:max', 'haiku:max', 'opus:low', 'opus:low', 'opus:high', 'opus:high']);
+  for (const q of r.reqs) {
+    assert.ok(!q.tools.some((t) => /^(Agent|Workflow|Skill|mcp__.*)$/.test(t.name)), q.tools.map((t) => t.name).join());
+    assert.ok(q.tools.some((t) => t.name === 'Edit'));
+    assert.doesNotMatch(JSON.stringify(q), /"ttl":"1h"/);
+  }
+  // what the API caches first is identical for both Opus attempts, so the second can read it
+  assert.deepEqual([r.reqs[4].tools, r.reqs[4].system], [r.reqs[2].tools, r.reqs[2].system]);
+  assert.match(JSON.stringify(r.reqs[4].messages), /previous-attempt model=\\"opus:low\\"/);
+}
 console.log('e2e passed: real Claude Code CLI + ctx-holder plugin');

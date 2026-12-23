@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.16.0 (2026-12-23)
+
+A review of where ctx-holder can still save money found the biggest gains in `run` itself, not in trimming what Claude reads.
+
+**Changed**
+
+- **`run` now tries Haiku, then Opus at low effort, then Opus at high effort.** Before, it was Haiku, an Opus plan, Sonnet, then Opus. In Anthropic's published tests, Opus 5.5 at low effort with only the failures repeated at high solved more tasks than the default effort, for less. `--tiers haiku,sonnet,opus --plan opus` brings the old order back.
+- **Attempts start with about half the prompt**: 26,000 characters instead of 53,000 for Haiku. They get the tools a coding task needs, without subagents, skills and workflows. MCP servers still work. `--all-tools` turns this off.
+- **Attempts use the five-minute prompt cache**, which costs less to write than the one-hour cache a subscription uses by default. Your own `CLAUDE_CODE_PROMPT_CACHE_TTL` still wins.
+- **The docs and tips point to the terminal** for `run`: starting it from a chat also spends that chat's model.
+
+**New**
+
+- **Effort levels in `--tiers`, `--test-model` and `--plan`**, such as `opus:low`.
+- A tip about `/effort low`.
+- `bench/startup.mjs` measures the size of the first prompt, free, with the real CLI.
+
+**Fixed**
+
+- **An attempt where Claude Code could not start** (not signed in, unknown option) is reported as that instead of "made no changes", and no longer counts against the model in later runs.
+- **The paid A/B benchmark could not read what `run` prints** since 0.15, so its `cascade` arms would have been counted as errors.
+
 ## 0.15.0 (2026-12-22)
 
 ctx-holder did very little in ordinary projects. In three small repos only 0 to 2 files were big enough for the outline to act on, and the features that save real money needed a terminal command the plugin never installed. This release fixes that.

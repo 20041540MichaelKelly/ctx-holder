@@ -79,3 +79,12 @@ export function taskText(message) {
     .filter((l) => !/^(co-authored-by|signed-off-by|reviewed-by|cc):/i.test(l.trim()))
     .join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+
+/** What `ctx-holder run` prints at the end: "Done on opus:low for $0.123 (haiku $0.004, opus:low $0.119)." or "No tier passed. Spent $0.456 (…)." */
+export function parseRunOutput(text) {
+  const m = /(?:Done on (\S+) for|No tier passed\. Spent) \$([\d.]+) \(([^)]*)\)/.exec(text);
+  if (!m) return null;
+  const parts = m[3].split(', ').map((x) => { const k = x.lastIndexOf(' $'); return [x.slice(0, k), Number(x.slice(k + 2))]; });
+  const of = (name) => parts.find(([k]) => k === name)?.[1] ?? null;
+  return { winner: m[1] || null, usd: Number(m[2]), planUsd: of('plan'), testUsd: of('test'), attempts: parts.filter(([k]) => k !== 'plan' && k !== 'test').length };
+}

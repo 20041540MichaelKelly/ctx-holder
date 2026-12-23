@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodS
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCascade, detectCheck, dependencyPaths, handoff } from '../src/cascade.mjs';
+import { runCascade, detectCheck, dependencyPaths, handoff, parseTiers, parseModel, DEFAULT_TIERS, RUN_TOOLS } from '../src/cascade.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'ctx-casc-'));
 const repo = join(home, 'app');
@@ -28,7 +28,8 @@ writeFileSync(bin, `#!/usr/bin/env node
 const fs = require('fs'), a = process.argv.slice(2), at = (f) => a[a.indexOf(f) + 1];
 const model = at('--model'), prompt = at('-p'), mode = at('--permission-mode');
 const step = /Do NOT implement/.test(prompt) ? 'test' : mode === 'plan' ? 'plan' : model;
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ step, model, prompt, allowed: a.includes('--allowedTools') ? at('--allowedTools') : null, cwd: process.cwd(), env: fs.existsSync('.env.test'), addNow: fs.readFileSync('add.js', 'utf8') }) + '\\n');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ step, model, prompt, allowed: a.includes('--allowedTools') ? at('--allowedTools') : null, cwd: process.cwd(), args: a, ttl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL || null, level: process.env.CLAUDE_CODE_EFFORT_LEVEL || null, env: fs.existsSync('.env.test'), addNow: fs.readFileSync('add.js', 'utf8') }) + '\\n');
+if (process.env.BROKEN) { console.error(process.env.BROKEN); process.exit(1); }
 const does = JSON.parse(process.env.DOES)[step] || {};
 for (const [f, t] of Object.entries(does)) { if (t === null) fs.rmSync(f); else fs.writeFileSync(f, t); }
 console.log(JSON.stringify({ total_cost_usd: 0.1, num_turns: 2, result: step === 'plan' ? 'THE PLAN' : 'ok' }));
@@ -107,4 +108,31 @@ assert.equal(at({ 'go.mod': 'module x' }), 'go test ./...');
 assert.equal(at({ 'pyproject.toml': '[tool.pytest.ini_options]' }), 'python -m pytest -q');
 assert.equal(at({ 'Makefile': 'build:\n\ttrue\ntest: build\n\ttrue\n' }), 'make test');
 assert.equal(at({}), null);
+
+// 7. Effort levels, the short tool list and the short cache
+assert.deepEqual(parseTiers().map((t) => [t.label, t.model, t.effort]), [['haiku', 'haiku', null], ['opus:low', 'opus', 'low'], ['opus:high', 'opus', 'high']]);
+assert.deepEqual(parseModel('sonnet+opus'), { label: 'sonnet+opus', model: 'sonnet', effort: null, advisor: 'opus' });
+assert.deepEqual(parseModel('opus:low+fable'), { label: 'opus:low+fable', model: 'opus', effort: 'low', advisor: 'fable' });
+assert.equal(parseModel('us.anthropic.claude-opus-4-5-v1:0').model, 'us.anthropic.claude-opus-4-5-v1:0', 'a provider id keeps its colon');
+assert.throws(() => parseModel('opus:hihg'), /effort must be one of low, medium, high, xhigh, max/);
+put('add.js', 'module.exports = () => 1\n');
+const flag = (c, f) => (c.args.includes(f) ? c.args[c.args.indexOf(f) + 1] : null);
+delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL; process.env.CLAUDE_CODE_EFFORT_LEVEL = 'max';
+r = run({}, { tiers: DEFAULT_TIERS, plan: null });
+assert.deepEqual(r.calls.map((c) => [c.model, flag(c, '--effort'), c.level]), [['haiku', null, 'max'], ['opus', 'low', null], ['opus', 'high', null]], "a tier's effort beats the environment's");
+delete process.env.CLAUDE_CODE_EFFORT_LEVEL;
+assert.ok(r.calls.every((c) => flag(c, '--tools') === RUN_TOOLS && c.ttl === '5m'));
+assert.ok(RUN_TOOLS.includes('ToolSearch'), 'without it every MCP tool definition is sent up front');
+assert.equal(new Set(r.calls.map((c) => c.cwd)).size, 1, 'one folder, so Opus at high effort can reuse the start-up Opus at low effort cached');
+// your own choices win
+process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = '1h';
+r = run({ haiku: GOOD }, { extraArgs: ['--tools', 'default'] });
+assert.equal(r.calls[0].ttl, '1h'); assert.equal(r.calls[0].args.filter((a) => a === '--tools').length, 1); assert.equal(flag(r.calls[0], '--tools'), 'default');
+delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL; put('add.js', 'module.exports = () => 1\n');
+assert.equal(flag(run({ haiku: GOOD }, { lean: false }).calls[0], '--tools'), null); put('add.js', 'module.exports = () => 1\n');
+
+// 8. Claude Code not starting is reported as that, not as a model that did nothing
+process.env.BROKEN = 'error: unknown option --tools';
+r = run({}); delete process.env.BROKEN;
+assert.equal(r.ok, false); assert.match(r.attempts[0].reason, /^claude stopped with an error: error: unknown option --tools/); assert.equal(r.attempts[0].ran, false);
 console.log('cascade tests passed');

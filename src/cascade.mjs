@@ -1,10 +1,11 @@
 // Model cascade for Claude Code (FrugalGPT-style, with your own check as the judge).
 // Try a task on the cheapest model first, in a throwaway git worktree. Run your check
 // (tests, a build, a linter). If it passes, copy the change into your working tree and stop;
-// if not, try the next model up. No model judges the result: your check does.
+// if not, move up: more effort or a stronger model. No model judges the result: your check does.
 //
-//   ctx-holder run "fix the failing date parser test" --verify "npm test" --tiers haiku,sonnet,opus
+//   ctx-holder run "fix the failing date parser test" --verify "npm test" --tiers haiku,opus:low,opus:high
 //
+// A tier is a model with an optional effort level: "opus:low" is Opus at low effort.
 // A tier may name an advisor: "sonnet+opus" runs Sonnet and lets it consult Opus (claude --advisor).
 //
 // A cascade is only as good as its judge, so three guards stop false passes:
@@ -27,11 +28,32 @@ export const isTestPath = (p) => /(^|\/)(tests?|__tests__|spec|specs|testdata|fi
   /\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rs|cc|cpp)$|(^|\/)test_[^/]*\.py$|(^|\/)conftest\.py$|Tests?\.(java|kt|cs|swift|scala)$/.test(p);
 
 export function parseTiers(spec) {
-  return String(spec || 'haiku,sonnet,opus').split(',').map((s) => s.trim()).filter(Boolean).map((t) => {
-    const [model, advisor] = t.split('+');
-    return { label: t, model, advisor: advisor || null };
-  });
+  return String(spec || DEFAULT_TIERS).split(',').map((s) => s.trim()).filter(Boolean).map(parseModel);
 }
+
+/**
+ * Cheapest first, and more effort before a bigger bill: in Anthropic's own tests, Opus 5.5 at low
+ * effort with only the failures re-run at high solved more tasks than its default effort, for less
+ * (docs/PAPER.md, section 7). Haiku first is this project's own bet.
+ */
+export const DEFAULT_TIERS = 'haiku,opus:low,opus:high';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** "opus", "opus:low", "sonnet+opus" or "opus:low+fable": model, effort level, advisor. */
+export function parseModel(t) {
+  const [head, advisor] = t.split('+');
+  // Only a word after the last colon is an effort: provider ids such as "…-v1:0" keep theirs.
+  const m = /^(.+):([a-z]+)$/i.exec(head);
+  if (m && !EFFORTS.includes(m[2].toLowerCase())) throw new Error(`"${t}": effort must be one of ${EFFORTS.join(', ')}`);
+  return { label: t, model: m ? m[1] : head, effort: m ? m[2].toLowerCase() : null, advisor: advisor || null };
+}
+
+// What an unattended coding attempt needs. Claude Code's full set (subagents, workflows, schedules,
+// skills) is more than half of the start-up prompt, which every attempt pays for and re-reads on
+// every call. ToolSearch stays because without it Claude Code sends the full definition of every
+// MCP tool up front. Measured by bench/startup.mjs.
+export const RUN_TOOLS = 'Read,Edit,Write,Bash,Glob,Grep,ToolSearch';
+const SLOW_CHECK_MS = 4 * 60_000;
 
 function snapshot(root, head) {
   const dir = mkdtempSync(join(tmpdir(), 'ctx-snap-'));
@@ -112,7 +134,7 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} m
  * the failures wherever they were in the output, and the end of the output.
  */
 export function handoff({ tier, verify, reason, patch = '', files = [], check = null }) {
-  const out = [`\n\n<previous-attempt model="${tier}">`, `A cheaper model already tried this and failed (${reason}).`];
+  const out = [`\n\n<previous-attempt model="${tier}">`, `A cheaper attempt already tried this and failed (${reason}).`];
   if (files.length) out.push(`It changed: ${files.slice(0, 12).join(', ')}`);
   if (patch) out.push('Its change (already undone):', clip(patch, 3000));
   if (check) {
@@ -154,8 +176,9 @@ export function chooseStart(tiers, history, { minRuns = 10, optimism = 1 } = {})
  * opts: task, verify, tiers, cwd, claudeBin, budgetPerTier (USD), extraArgs, carry (hand a failed
  * attempt's change and failures to the next one), timeoutMs, log(fn), dryRun, allowPassingCheck, allowTestEdits,
  * history (past attempts for chooseStart; null = always start at the first tier),
- * plan (model that writes a plan, or null), planWhen ('after-failure', the default: only once the
+ * plan (model that writes a plan, or null, the default), planWhen ('after-failure': only once the
  * first tier has failed; 'first': before anything else),
+ * lean (start each attempt with RUN_TOOLS only; false = Claude Code's full set),
  * testModel (when the check already passes: this model first writes a failing test for the task; null = stop instead)
  * copy (extra git-ignored paths the check needs, e.g. .env.test)
  * Returns {ok, winner, attempts:[{tier, costUsd, turns, pass, reason}], planUsd, testUsd, tests, totalUsd, applied, skipped, stopped?}
@@ -163,7 +186,8 @@ export function chooseStart(tiers, history, { minRuns = 10, optimism = 1 } = {})
 export function runCascade(opts) {
   const { task, verify, cwd = process.cwd(), claudeBin = process.env.CTX_HOLDER_CLAUDE_BIN || 'claude',
     budgetPerTier = null, extraArgs = [], carry = true, timeoutMs = 30 * 60_000, log = () => {}, dryRun = false,
-    allowPassingCheck = false, allowTestEdits = false, history = null, plan = null, planWhen = 'after-failure', testModel = null, copy = [] } = opts;
+    allowPassingCheck = false, allowTestEdits = false, history = null, plan = null, planWhen = 'after-failure', testModel = null, copy = [],
+    lean = process.platform !== 'win32' } = opts; // Windows may need its own shell tool
   let tiers = parseTiers(opts.tiers);
   if (!task) throw new Error('no task given');
   if (!verify) throw new Error('--verify is required: the check that decides whether a cheaper model succeeded');
@@ -194,11 +218,24 @@ export function runCascade(opts) {
   const changedSince = (tree) => git(wt, ['diff', '--cached', '--no-renames', '--name-status', tree]).trim().split('\n').filter(Boolean).map((l) => l.split('\t'));
   const tool = checkTool(verify);
   const ownTools = extraArgs.some((a) => /^--allowed-?tools/i.test(a));
-  const claude = (prompt, model, args, { check = false } = {}) => {
-    const all = ['-p', prompt, '--output-format', 'json', '--model', model, ...(check && tool && !ownTools ? ['--allowedTools', tool] : []), ...args, ...extraArgs];
-    const r = spawnSync(claudeBin, all, { cwd: wt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
-    let data = {}; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}'); } catch { /* not JSON */ }
-    return { data, usd: Number(data.total_cost_usd) || 0, error: r.error ? 'claude failed to run: ' + r.error.message : null };
+  const leanArgs = lean && !extraArgs.some((a) => /^--tools(=|$)/.test(a)) ? ['--tools', RUN_TOOLS] : [];
+  let slowCheck = false;
+  const claude = (prompt, who, args, { check = false } = {}) => {
+    const { model, effort, advisor } = typeof who === 'string' ? parseModel(who) : who;
+    const all = ['-p', prompt, '--output-format', 'json', '--model', model, ...(effort ? ['--effort', effort] : []), ...(advisor ? ['--advisor', advisor] : []),
+      ...leanArgs, ...(check && tool && !ownTools ? ['--allowedTools', tool] : []), ...args, ...extraArgs];
+    const env = { ...process.env };
+    // This variable outranks --effort, so a tier's own level needs it gone.
+    if (effort) delete env.CLAUDE_CODE_EFFORT_LEVEL;
+    // An attempt never sits idle, so the one-hour cache a subscription uses by default only costs more
+    // to write. A check that runs for minutes is the exception: the short cache could expire during it.
+    if (!slowCheck) env.CLAUDE_CODE_PROMPT_CACHE_TTL ??= '5m';
+    const r = spawnSync(claudeBin, all, { cwd: wt, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 });
+    let data = null; try { data = JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { /* not JSON */ }
+    const said = ((r.stderr || '').trim() || (r.stdout || '').trim()).split('\n')[0].slice(0, 200);
+    // No result at all: Claude Code did not start (not signed in, an unknown option, a crash).
+    const error = r.error ? 'claude failed to run: ' + r.error.message : !data && r.status !== 0 ? `claude stopped with an error: ${said || 'exit code ' + r.status}` : null;
+    return { data: data || {}, usd: Number(data?.total_cost_usd) || 0, error };
   };
   const makePlan = () => {
     reset();
@@ -218,7 +255,9 @@ export function runCascade(opts) {
 
     // Guard 1: the check must fail before the change, or it cannot judge the change.
     if (!allowPassingCheck) {
+      const t0 = Date.now();
       const before = runCheck(verify, wt, timeoutMs);
+      slowCheck = Date.now() - t0 > SLOW_CHECK_MS;
       if (before.status === 126 || before.status === 127) {
         return { ok: false, stopped: 'check-cannot-run', ...totals(), applied: false, message: `The check \`${verify}\` could not run, so nothing was spent:\n${before.tail}` };
       }
@@ -254,15 +293,15 @@ export function runCascade(opts) {
 
     if (plan && planWhen === 'first') makePlan();
     for (const [i, tier] of tiers.entries()) {
-      // Opus plans only after a cheaper model has failed, and not when it is about to do the work itself.
-      if (plan && planWhen !== 'first' && i > 0 && !planned && !planUsd && tier.model !== plan) makePlan();
+      // A plan is bought only after a failure, and not from the model that is about to do the work itself.
+      if (plan && planWhen !== 'first' && i > 0 && !planned && !planUsd && tier.model !== parseModel(plan).model) makePlan();
       reset();
       const baseTree = treeOf(base);
       log(`→ ${tier.label}: working in a scratch copy…`);
       const how = tool && !ownTools ? `\n\nRun \`${verify}\` to check your work, and keep going until it passes. Don't edit existing tests.` : '';
-      const r = claude(task + (tests.length ? `\n\nThe test(s) in ${tests.join(', ')} describe what done means.` : '') + how + planned + note, tier.model,
-        ['--permission-mode', 'acceptEdits', ...(tier.advisor ? ['--advisor', tier.advisor] : []), ...(budgetPerTier ? ['--max-budget-usd', String(budgetPerTier)] : [])], { check: true });
-      const a = { tier: tier.label, costUsd: r.usd, turns: r.data.num_turns ?? null, pass: false, reason: r.error };
+      const r = claude(task + (tests.length ? `\n\nThe test(s) in ${tests.join(', ')} describe what done means.` : '') + how + planned + note, tier,
+        ['--permission-mode', 'acceptEdits', ...(budgetPerTier ? ['--max-budget-usd', String(budgetPerTier)] : [])], { check: true });
+      const a = { tier: tier.label, costUsd: r.usd, turns: r.data.num_turns ?? null, pass: false, reason: r.error, ran: !r.error };
       git(wt, ['add', '-A']);
       const changed = changedSince(baseTree);
       const touchedTests = changed.filter(([st, p]) => st[0] !== 'A' && isTestPath(p)).map(([, p]) => p);

@@ -93,9 +93,9 @@ Each hook is a new short-lived Node process. The MCP server lives for the sessio
 2. Make one scratch worktree in the temp folder and copy in the git-ignored dependency folders (`node_modules`, virtualenvs and so on).
 3. Run the check. If it cannot start or times out, stop: nothing is spent.
 4. If the check already passes, a strong model writes a failing test. The run stops unless it changed only test files and the check now fails. That test then becomes part of the starting point.
-5. For each tier: reset the scratch copy, run `claude -p`, stage the change, run the check.
+5. For each tier (`haiku`, `opus:low`, `opus:high`): reset the scratch copy, run `claude -p`, stage the change, run the check.
 6. An attempt fails if it changed nothing, edited or deleted an existing test, or the check fails.
-7. After the first failure, a strong model writes one plan. Later tiers get that plan and a handoff about the last failed attempt.
+7. The next tier gets a handoff about the failed attempt. With `--plan <model>`, one read-only plan is written after the first failure too.
 8. The first passing change is applied to the working tree as a patch. If it won't apply, the patch file is kept.
 
 Points to preserve when editing it:
@@ -103,7 +103,10 @@ Points to preserve when editing it:
 - **Take the patch from the staged tree, made before the check runs.** Files that the check writes must not reach the user's tree.
 - **Copy dependencies, don't link them.** A link lets a package manager change the user's real install, and makes workspace packages resolve to the user's files instead of the scratch copy.
 - **Only one plain command is ever allowed for the model.** `checkTool` returns null for anything with shell operators.
-- **Attempts are recorded per tier** in `cascade_runs`. `chooseStart` uses them to skip a tier that keeps failing in this repo.
+- **Attempts are recorded per tier** in `cascade_runs`. `chooseStart` uses them to skip a tier that keeps failing in this repo. An attempt where Claude Code never started (`ran: false`) is not recorded.
+- **Keep `ToolSearch` in `RUN_TOOLS`.** Without it, Claude Code sends the full definition of every connected MCP tool in the first prompt.
+- **Remove `CLAUDE_CODE_EFFORT_LEVEL` for tiers with their own effort.** It outranks `--effort`.
+- **The five-minute cache is wrong for slow checks.** When the first check takes over four minutes, the attempt keeps Claude Code's default, because the short cache could expire while the check runs.
 
 ## Stored data
 
@@ -125,7 +128,7 @@ A project is the nearest folder upwards that contains `.git`.
 
 ## Claude Code facts this code relies on
 
-Checked with Claude Code 2.1.355 on 22 December 2026, mostly by `test/e2e/run.mjs`; the prompt cache facts come from Claude Code's documentation. Check them again if something breaks after an update.
+Checked with Claude Code 2.1.357 on 23 December 2026, mostly by `test/e2e/run.mjs`; the prompt cache facts come from Claude Code's documentation. Check them again if something breaks after an update.
 
 - `updatedToolOutput` from a PostToolUse hook replaces what the model sees, but **only in the tool's own output shape**. For Read that is `{type: 'text', file: {…}}`. For Bash it is `{stdout, stderr, …}`.
 - Bash output over about 30,000 characters is saved to a file (`persistedOutputPath`), and the model gets only the start of it.
@@ -133,7 +136,10 @@ Checked with Claude Code 2.1.355 on 22 December 2026, mostly by `test/e2e/run.mj
 - The built-in `Explore` agent runs on Opus in an Opus session. A user or project agent file with the same name replaces it. A plugin's agent cannot, because its name gets the plugin's prefix, so `/ctx-holder:setup` writes the file.
 - `claude -p` works when started from inside another Claude Code session.
 - `--permission-mode acceptEdits` does not allow Bash in headless runs. The cascade adds one `--allowedTools` rule for the check.
-- The prompt cache belongs to a model and a folder. Changing model mid-session writes the whole conversation again.
+- The prompt cache belongs to a model and a folder. Changing model mid-session writes the whole conversation again. Changing effort keeps the cache on Opus 5.5, Sonnet 5.5, Haiku 5.5 and later.
+- `claude -p` runs use the one-hour cache on a subscription and five minutes on an API key. `CLAUDE_CODE_PROMPT_CACHE_TTL` overrides both.
+- Claude Code's full tool set makes up more than half of the first prompt: 52,962 characters for Haiku against 26,151 with `RUN_TOOLS` (`bench/startup.mjs`).
+- Subagents use the session's model unless their definition names one.
 - One API call can appear as several transcript records with the same usage. `costs.mjs` counts each message id once.
 
 ## Decisions and why
@@ -144,7 +150,9 @@ Checked with Claude Code 2.1.355 on 22 December 2026, mostly by `test/e2e/run.mj
 | Pointers on by default, packed code off | A pointer list is about 100 tokens and held a needed file for 90% of requests. Of packed code added unasked, only about 30% was from needed files (paper 5.11, 5.16) |
 | Outline from 3,000 tokens, not 6,000 | At 6,000 it almost never ran: 2 of 39 code files in one of the owner's repos, 0 of 44 in another |
 | Outline only when `outlinePays` | Late in a long session, one extra read call costs more than the outline saves |
-| Opus plans after a failure, not before | Haiku passed 27 of the 31 benchmark tasks with no plan |
+| Raise effort before anything else: `haiku`, `opus:low`, `opus:high` | In [Anthropic's tests](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) Opus 5.5 at low effort, with failures repeated at high, solved more than its default effort for less. Sonnet 5.5 cost about the same per solved task as Opus 5.5 at low, so a Sonnet step adds little |
+| No plan by default | Haiku passed 27 of the 31 benchmark tasks with no plan, and an Opus attempt at low effort can finish the job a plan only describes |
+| Point people to the terminal for `run` | From a chat, `run` also costs several calls to that chat's model |
 | Existing tests can't be edited in a run | Otherwise a cheap model can pass by changing the test |
 | Real failures handed on, not the last 40 lines | Test failures are often far from the end of the output |
 | One tip at session start | Five lines every session were ignored |
@@ -187,6 +195,8 @@ User settings are in the README. These are for tests, debugging and tuning.
 
 - **No measured bill.** The cascade's figures come from other people's billed runs, repriced. Nobody has yet billed ctx-holder on and off on the same tasks. `bench/agent/ab.mjs` does that, but it needs an API key and costs money.
 - **Tests written by a model may be weak.** A weak test lets wrong work through. Nothing measures this yet.
+- **The default order is not measured as a whole.** Anthropic measured the two Opus steps. Nobody has measured Haiku 5.5 in front of them. `bench/agent/ab.mjs` has an arm for it (`cascade`).
 - **Retrying the cheap model** before moving up is untested.
+- **Nothing warns about a cache that is about to expire.** Coming back to a long session after a break writes the whole conversation again.
 - **Token counts are estimates** (characters divided by four), except in the cost report, which uses real usage.
 - **Java, Kotlin, C#, Rust, Swift, PHP, Scala and C/C++** get outlines and search, but no import graph and no benchmark.
